@@ -1990,7 +1990,6 @@ namespace FrameGen
 		// zum Frame, nicht zur Auswertung: einmal pro Seriennummer.
 		if (constantsSerial == frameSerial)
 			return;
-		constantsSerial = frameSerial;
 		if (SL_FAILED(r, slSetConstants(c, *frameToken, viewport))) {
 			++diag.constsFail;
 			diag.constsLastR = static_cast<std::int32_t>(r);
@@ -2003,6 +2002,9 @@ namespace FrameGen
 					static_cast<std::int32_t>(r));
 		} else {
 			++diag.constsOk;
+			// Erst nach Erfolg als erledigt markieren; ein fehlgeschlagener Aufruf
+			// darf im selben Frame noch einmal versucht werden (Architektur-Nachpruefung).
+			constantsSerial = frameSerial;
 		}
 	}
 

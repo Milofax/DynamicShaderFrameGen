@@ -623,10 +623,23 @@ namespace FrameGen
 		// Jitter gehoeren zur DLSS-Auswertung. Wertet DLSS nicht aus (EnableUpscale=0,
 		// kein DLSS, oder DLSS-G-Pfad, der die D3D11-Auswertung ueberspringt), bleibt
 		// das Engine-Rendering unberuehrt - sonst zittert das Bild ohne Rekonstruktion.
-		if (!settings.enableUpscale || !streamline.featureDLSS || streamline.useD3D12)
-			return;
-		// CS ConfigureUpscaling 同款：设 DRS ratio + lock（引擎渲染前 → 重建 kMAIN）
+		// Die DRS-Sperre, die dieser Hook setzt, muss er beim Aussteigen auch wieder
+		// freigeben - sonst bleibt die Engine gesperrt, nachdem DLSS ausgeschaltet
+		// wurde (Architektur-Nachpruefung zu P3).
+		static bool drsEngaged = false;
 		auto& rt = a_state->GetRuntimeData();
+		if (!settings.enableUpscale || !streamline.featureDLSS || streamline.useD3D12) {
+			if (drsEngaged) {
+				rt.dynamicResolutionWidthRatio = 1.0f;
+				rt.dynamicResolutionHeightRatio = 1.0f;
+				rt.dynamicResolutionLock = 0;
+				drsEngaged = false;
+				SKSE::log::info("[FrameGen] DLSS inactive: DRS lock released, projection jitter off");
+			}
+			return;
+		}
+		drsEngaged = true;
+		// CS ConfigureUpscaling 同款：设 DRS ratio + lock（引擎渲染前 → 重建 kMAIN）
 		rt.dynamicResolutionPreviousWidthRatio = rt.dynamicResolutionWidthRatio;
 		rt.dynamicResolutionPreviousHeightRatio = rt.dynamicResolutionHeightRatio;
 		rt.dynamicResolutionWidthRatio = dx12SwapChain.renderScaleX;

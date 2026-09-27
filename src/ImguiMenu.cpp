@@ -785,8 +785,10 @@ namespace FrameGen
 		}
 
 		ImGui::Separator();
-		const char* qualityModes[] = { "DLAA", "Quality", "Balanced", "Performance", "Ultra Performance" };
-		ImGui::Combo("DLSS Quality Mode", &s.qualityMode, qualityModes, 5);
+		// Linux-Bau (Review Runde 2): nur DLAA. Die Qualitaetsmodi 1-4 brauchen DRS,
+		// und dieser Pfad kopiert Texturen verschiedener Groesse und uebergibt den
+		// vollen statt des aktiven Ausschnitts (Spec 2, Architektur P4).
+		ImGui::Text("DLSS: DLAA (render scale 1.0) - Quality/Balanced/Performance disabled in this build");
 		const char* presets[] = { "Auto", "J", "K", "L", "M" };
 		ImGui::Combo("DLSS Preset", &s.presetDLSS, presets, 5);
 		ImGui::SliderFloat("Sharpness", &s.sharpness, 0.0f, 1.0f, "%.2f");
@@ -843,28 +845,10 @@ namespace FrameGen
 				static_cast<unsigned long long>(NeuralRendering::Renderer::Instance().SuccessfulFrames()));
 		}
 
-		// v0.41：自定义渲染分辨率缩放——引擎渲染分辨率 = 输出 × 比例，DLSS 放大回输出。
-		// Auto=跟随 QualityMode 档位表（旧行为）；自定义 0.30-1.00 实时生效（下帧 kMAIN 重建）。
-		// 默认 0.70（70% 渲染）：DLSS5/NR 场景下真超分空间 + 帧数大幅提升。
-		ImGui::Separator();
-		bool autoScale = s.renderResolutionScale <= 0.0f;
-		if (ImGui::Checkbox("自动渲染缩放（跟随画质档位）  |  Auto Render Scale (follow Quality Mode)", &autoScale)) {
-			s.renderResolutionScale = autoScale ? 0.0f : 0.70f;  // 切自定义默认 70%
-			SKSE::log::info("[FrameGen] Render scale mode: {}", autoScale ? "Auto (Quality Mode)" : "Custom 0.70");
-		}
-		if (!autoScale) {
-			if (ImGui::SliderFloat("渲染分辨率缩放  |  Render Resolution Scale", &s.renderResolutionScale, 0.30f, 1.00f, "%.2f")) {
-				const float ratio = std::clamp(s.renderResolutionScale, 0.30f, 1.00f);
-				sc.renderScaleX = sc.renderScaleY = ratio;
-				sc.renderWidth = static_cast<std::uint32_t>(
-					std::max(1, static_cast<int>(sc.swapChainDesc.Width * ratio)));
-				sc.renderHeight = static_cast<std::uint32_t>(
-					std::max(1, static_cast<int>(sc.swapChainDesc.Height * ratio)));
-				SKSE::log::info("[FrameGen] Render scale (GUI): {:.2f} -> {}x{}", ratio, sc.renderWidth, sc.renderHeight);
-			}
-			ImGui::TextDisabled("引擎渲染分辨率 = 输出 × 比例，再由 DLSS 放大回输出。0.70 = 70%%。");
-			ImGui::TextDisabled("Engine render = output x scale; DLSS upscales back. 0.70 = 70%%.");
-		}
+		// Linux-Bau (Review Runde 2, Architektur P4): der Regler fuer den Engine-
+		// Render-Massstab schrieb renderScaleX/Y direkt und machte den DRS-Pfad
+		// wieder erreichbar, den dieser Bau abschaltet. Entfernt; der NR-eigene
+		// Regler "DLSSNR Render Scale" oben bleibt.
 
 		// v1.44：帧尾栅栏等待放在哪条时间线上——每帧实时生效，不需要重启。
 		// 关（0）= 等待排进 D3D11 队列，CPU 立刻返回，于是下一帧能在 GPU 还在跑本帧
