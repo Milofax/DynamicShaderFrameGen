@@ -243,6 +243,12 @@ namespace FrameGen
 						? "CPU polls d3d12Fence in Present - no CPU/GPU overlap"
 						: "wait queued on the D3D11 timeline - CPU returns at once");
 			}
+			else if (key == "PresentInterval") {
+				settings.presentInterval = std::clamp(readInt(line, 1), 0, 1);
+				SKSE::log::info("[FrameGen] PresentInterval={} ({})", settings.presentInterval,
+					settings.presentInterval ? "VSync on the D3D12 present (author default)"
+					                         : "no VSync - VRR and the frame limiter pace the game");
+			}
 			else if (key == "MenuGuardFader")
 				settings.menuGuardFader = readBool(line, true);
 			else if (key == "PixelProbe")

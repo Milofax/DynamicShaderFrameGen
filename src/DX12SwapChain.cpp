@@ -2336,7 +2336,14 @@ namespace FrameGen
 		// stays a plain blocking present.
 		g_presentEnteredMs.store(static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(
 			std::chrono::steady_clock::now().time_since_epoch()).count()));
-		const HRESULT hrPresentFsr = swapChain->Present(1, Flags);
+		// Linux-Bau: Intervall aus der INI (PresentInterval, Standard 1 wie beim Autor).
+		// ALLOW_TEARING nur, wenn die Swapchain das Flag traegt - sonst lehnt DXGI
+		// den Present ab (vgl. v0.38 im DLSS-G-Zweig).
+		const UINT presentInterval = Get().settings.presentInterval ? 1u : 0u;
+		UINT presentFlags = Flags;
+		if (!presentInterval && (swapChainDesc.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING))
+			presentFlags |= DXGI_PRESENT_ALLOW_TEARING;
+		const HRESULT hrPresentFsr = swapChain->Present(presentInterval, presentFlags);
 		if (hrPresentFsr != DXGI_ERROR_WAS_STILL_DRAWING)
 			DX::ThrowIfFailed(hrPresentFsr);
 		// v1.26: the DLSS-G branch has recorded GetLastPresentCount since v0.74; this

@@ -416,6 +416,7 @@ namespace FrameGen
 			<< "PollInputHook=" << (s.pollInputHook ? 1 : 0) << "\n"
 			<< "InteropFenceWait=" << (s.interopFenceWait ? 1 : 0) << "\n"
 			<< "FenceWaitBusy=" << (s.fenceWaitBusy ? 1 : 0) << "\n"
+			<< "PresentInterval=" << s.presentInterval << "\n"
 			<< "MenuGuardFader=" << (s.menuGuardFader ? 1 : 0) << "\n"
 			<< "PixelProbe=" << (s.pixelProbe ? 1 : 0) << "\n"
 			<< "ForceBackBufferCopy=" << (s.forceBackBufferCopy ? 1 : 0) << "\n"
@@ -611,33 +612,48 @@ namespace FrameGen
 		auto& s = a_fg.settings;
 		auto& sc = a_fg.dx12SwapChain;
 
-		ImGui::SetNextWindowSize(ImVec2(400, 0), ImGuiCond_FirstUseEver);
+		// Linux-Bau: breiter und mit Zeilenumbruch - vorher endeten lange Zeilen
+		// mitten im Wort am Fensterrand.
+		ImGui::SetNextWindowSize(ImVec2(560, 0), ImGuiCond_FirstUseEver);
 		if (!ImGui::Begin("DynamicShaderFrameGen", nullptr,
 				ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
 			ImGui::End();
 			return;
 		}
 
-		// v0.52：标题别再写 "DLSS Upscaling"——超分在 v0.48 已移除，否则用户会一直找那个
-		// 不存在的开关（"切换 DLSS 没反应"的一部分就来自这类过期文案）。
-		ImGui::TextWrapped("Frame Generation + DLSS5 Neural Rendering (live adjust)");
-		ImGui::TextDisabled("NOTE: this Linux build restores DLSS as DLAA only (render scale 1.0).");
+		ImGui::PushTextWrapPos(0.0f);
+		// Linux-Bau: Frame Generation zeigt das Menue nur, wenn eine FG-Laufzeit
+		// wirklich geladen ist (DLSS-G oder FSR3). Ohne sie waren ein Drittel der
+		// Eintraege wirkungslos, und "FG active: ON" stimmte nicht.
+		const bool fgAvailable = sc.dlssgMode || FidelityFX::GetSingleton()->module;
+		ImGui::TextWrapped(fgAvailable ? "Frame Generation + DLAA + DLSS5 Neural Rendering (live adjust)"
+		                               : "DLAA + DLSS5 Neural Rendering (live adjust)");
 		ImGui::Separator();
 
-		ImGui::Checkbox("Enable (master)", &s.enableFrameGen);
-		// v0.7.7：FG 开关直接绑定运行时 fgActive——GUI 里点即生效，不再用 Home 短按
-		bool fgOn = a_fg.fgActive.load();
-		if (ImGui::Checkbox("Frame Generation (FG)", &fgOn)) {
-			a_fg.fgActive.store(fgOn);
-			SKSE::log::info("[FrameGen] Frame generation {} (GUI)", fgOn ? "ENABLED" : "DISABLED");
+		if (fgAvailable) {
+			ImGui::Checkbox("Enable (master)", &s.enableFrameGen);
+			// v0.7.7：FG 开关直接绑定运行时 fgActive——GUI 里点即生效，不再用 Home 短按
+			bool fgOn = a_fg.fgActive.load();
+			if (ImGui::Checkbox("Frame Generation (FG)", &fgOn)) {
+				a_fg.fgActive.store(fgOn);
+				SKSE::log::info("[FrameGen] Frame generation {} (GUI)", fgOn ? "ENABLED" : "DISABLED");
+			}
 		}
 		// v0.7.24 (zurueckgeholt aus v0.48, Linux-Bau): DLSS-Upscale/DLAA-Schalter
 		ImGui::Checkbox("DLSS Upscale (DLAA rebuild)", &s.enableUpscale);
 		ImGui::Checkbox("Force Enable (<120Hz)", &s.forceEnable);
 		ImGui::Checkbox("FPS Overlay (top-right)", &s.fpsOverlay);
+		// Linux-Bau: PresentInterval live (wird bei jedem Present gelesen) und sofort gespeichert.
+		bool vsyncOn = s.presentInterval != 0;
+		if (ImGui::Checkbox("VSync on present (off = VRR + frame limiter)", &vsyncOn)) {
+			s.presentInterval = vsyncOn ? 1 : 0;
+			SaveSettingsToIni(a_fg);
+			SKSE::log::info("[FrameGen] PresentInterval -> {} (GUI)", s.presentInterval);
+		}
 
 		// v0.25：DLSS-NR 菜单项已移除（NR 改由外部 ReShade 方案提供）
 
+		if (fgAvailable) {
 		ImGui::Separator();
 		// v0.42：恢复 Provider 选项（DLSSG 4x MFG）——Provider 决定 swapchain 路径，
 		// 运行时切换需重启游戏生效（重建 D3D12 proxy）。
@@ -770,12 +786,13 @@ namespace FrameGen
 				ImGui::TextDisabled("   (INI = this plugin's own value | json = what the game reads at launch)");
 			}
 		}
+		}  // if (fgAvailable)
 
 		ImGui::Separator();
 		// Linux-Bau (Review Runde 2): nur DLAA. Die Qualitaetsmodi 1-4 brauchen DRS,
 		// und dieser Pfad kopiert Texturen verschiedener Groesse und uebergibt den
 		// vollen statt des aktiven Ausschnitts (Spec 2, Architektur P4).
-		ImGui::Text("DLSS: DLAA (render scale 1.0) - Quality/Balanced/Performance disabled in this build");
+		ImGui::Text("DLSS: DLAA (render scale 1.0). Quality/Balanced/Performance are disabled in this build.");
 		const char* presets[] = { "Auto", "J", "K", "L", "M" };
 		ImGui::Combo("DLSS Preset", &s.presetDLSS, presets, 5);
 		ImGui::SliderFloat("Sharpness", &s.sharpness, 0.0f, 1.0f, "%.2f");
@@ -855,7 +872,8 @@ namespace FrameGen
 			: "OFF: wait queued on the D3D11 timeline - CPU builds frame N+1 during frame N.");
 
 		ImGui::Separator();
-		ImGui::Text("FG active: %s", a_fg.fgActive.load() ? "ON" : "OFF");
+		if (fgAvailable)
+			ImGui::Text("FG active: %s", a_fg.fgActive.load() ? "ON" : "OFF");
 		ImGui::Text("DLSS: %s  DLSSG: %s",
 			a_fg.streamline.featureDLSS ? "OK" : "-",
 			a_fg.streamline.featureDLSSG ? "OK" : "-");
@@ -874,6 +892,7 @@ namespace FrameGen
 					"Save FAILED - see log");
 		}
 
+		ImGui::PopTextWrapPos();
 		ImGui::End();
 	}
 }

@@ -149,6 +149,11 @@ namespace FrameGen
 	// stalls the D3D11 queue instead - the 2026-09-18 18:23 failure. If the
 	// game freezes on mode 0, this line is the one to flip back.
 	bool fenceWaitBusy = false;     // INI FenceWaitBusy (1 = CPU poll, 0 = queue-side)
+	// Linux-Bau: SyncInterval des D3D12-Present ohne Frame Generation. Der Autor
+	// praesentiert dort fest mit 1 (VSync). Unter Proton (vkd3d-proton ueber
+	// Xwayland) landete das bei ~61 FPS auf einem 144-Hz-Monitor. 0 = ohne VSync;
+	// Takt geben dann VRR und der Framelimiter (SSEDisplayTweaks).
+	int presentInterval = 1;        // INI PresentInterval (1 = VSync wie Autor, 0 = aus)
 	// v1.21 -- THE FADER MENU IS NOT A MENU. IsMenuOpen("Fader Menu") is true
 		// the whole time the player is in the world (23:38 run: fade=1 for 40+ s
 		// with paused=0, ld=0 and the clock at timescale 20), so counting it as
