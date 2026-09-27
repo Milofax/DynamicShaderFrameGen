@@ -2339,10 +2339,16 @@ namespace FrameGen
 		// Linux-Bau: Intervall aus der INI (PresentInterval, Standard 1 wie beim Autor).
 		// ALLOW_TEARING nur, wenn die Swapchain das Flag traegt - sonst lehnt DXGI
 		// den Present ab (vgl. v0.38 im DLSS-G-Zweig).
+		// Review Nachtrag 3: ein vom Spiel mitgegebenes ALLOW_TEARING nie ungeprueft
+		// durchreichen - Present(1, ALLOW_TEARING) ist ungueltig, ebenso Tearing im
+		// exklusiven Vollbild oder ohne Swapchain-Flag.
 		const UINT presentInterval = Get().settings.presentInterval ? 1u : 0u;
-		UINT presentFlags = Flags;
-		if (!presentInterval && (swapChainDesc.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING))
-			presentFlags |= DXGI_PRESENT_ALLOW_TEARING;
+		UINT presentFlags = Flags & ~static_cast<UINT>(DXGI_PRESENT_ALLOW_TEARING);
+		if (!presentInterval && (swapChainDesc.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING)) {
+			BOOL fullscreen = FALSE;
+			if (FAILED(swapChain->GetFullscreenState(&fullscreen, nullptr)) || !fullscreen)
+				presentFlags |= DXGI_PRESENT_ALLOW_TEARING;
+		}
 		const HRESULT hrPresentFsr = swapChain->Present(presentInterval, presentFlags);
 		if (hrPresentFsr != DXGI_ERROR_WAS_STILL_DRAWING)
 			DX::ThrowIfFailed(hrPresentFsr);

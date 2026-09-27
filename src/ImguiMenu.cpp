@@ -625,13 +625,17 @@ namespace FrameGen
 		// Linux-Bau: Frame Generation zeigt das Menue nur, wenn eine FG-Laufzeit
 		// wirklich geladen ist (DLSS-G oder FSR3). Ohne sie waren ein Drittel der
 		// Eintraege wirkungslos, und "FG active: ON" stimmte nicht.
-		const bool fgAvailable = sc.dlssgMode || FidelityFX::GetSingleton()->module;
-		ImGui::TextWrapped(fgAvailable ? "Frame Generation + DLAA + DLSS5 Neural Rendering (live adjust)"
+		// Provider-Modus DLSS-G oder geladene FSR3-Laufzeit; ob FG dann auch wirklich
+		// erzeugt, zeigt der Status weiter unten.
+		const bool fgRuntimeLoaded = sc.dlssgMode || FidelityFX::GetSingleton()->module;
+		ImGui::TextWrapped(fgRuntimeLoaded ? "Frame Generation + DLAA + DLSS5 Neural Rendering (live adjust)"
 		                               : "DLAA + DLSS5 Neural Rendering (live adjust)");
 		ImGui::Separator();
 
-		if (fgAvailable) {
-			ImGui::Checkbox("Enable (master)", &s.enableFrameGen);
+		// "Enable (master)" steuert auch den D3D12-Proxy, den DLAA und NR brauchen
+		// (FrameGen.cpp: Proxy nur bei enableFrameGen) - daher immer sichtbar.
+		ImGui::Checkbox("Enable (master)", &s.enableFrameGen);
+		if (fgRuntimeLoaded) {
 			// v0.7.7：FG 开关直接绑定运行时 fgActive——GUI 里点即生效，不再用 Home 短按
 			bool fgOn = a_fg.fgActive.load();
 			if (ImGui::Checkbox("Frame Generation (FG)", &fgOn)) {
@@ -644,16 +648,19 @@ namespace FrameGen
 		ImGui::Checkbox("Force Enable (<120Hz)", &s.forceEnable);
 		ImGui::Checkbox("FPS Overlay (top-right)", &s.fpsOverlay);
 		// Linux-Bau: PresentInterval live (wird bei jedem Present gelesen) und sofort gespeichert.
-		bool vsyncOn = s.presentInterval != 0;
-		if (ImGui::Checkbox("VSync on present (off = VRR + frame limiter)", &vsyncOn)) {
-			s.presentInterval = vsyncOn ? 1 : 0;
-			SaveSettingsToIni(a_fg);
-			SKSE::log::info("[FrameGen] PresentInterval -> {} (GUI)", s.presentInterval);
+		// Mit DLSS-G praesentiert der Pacer selbst (fest Present(0)); dort wirkungslos.
+		if (!sc.dlssgMode) {
+			bool vsyncOn = s.presentInterval != 0;
+			if (ImGui::Checkbox("VSync on present (off = VRR + frame limiter)", &vsyncOn)) {
+				s.presentInterval = vsyncOn ? 1 : 0;
+				SaveSettingsToIni(a_fg);
+				SKSE::log::info("[FrameGen] PresentInterval -> {} (GUI)", s.presentInterval);
+			}
 		}
 
 		// v0.25：DLSS-NR 菜单项已移除（NR 改由外部 ReShade 方案提供）
 
-		if (fgAvailable) {
+		if (fgRuntimeLoaded) {
 		ImGui::Separator();
 		// v0.42：恢复 Provider 选项（DLSSG 4x MFG）——Provider 决定 swapchain 路径，
 		// 运行时切换需重启游戏生效（重建 D3D12 proxy）。
@@ -786,7 +793,7 @@ namespace FrameGen
 				ImGui::TextDisabled("   (INI = this plugin's own value | json = what the game reads at launch)");
 			}
 		}
-		}  // if (fgAvailable)
+		}  // if (fgRuntimeLoaded)
 
 		ImGui::Separator();
 		// Linux-Bau (Review Runde 2): nur DLAA. Die Qualitaetsmodi 1-4 brauchen DRS,
@@ -872,7 +879,7 @@ namespace FrameGen
 			: "OFF: wait queued on the D3D11 timeline - CPU builds frame N+1 during frame N.");
 
 		ImGui::Separator();
-		if (fgAvailable)
+		if (fgRuntimeLoaded)
 			ImGui::Text("FG active: %s", a_fg.fgActive.load() ? "ON" : "OFF");
 		ImGui::Text("DLSS: %s  DLSSG: %s",
 			a_fg.streamline.featureDLSS ? "OK" : "-",
