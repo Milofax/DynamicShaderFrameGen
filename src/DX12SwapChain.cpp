@@ -2346,7 +2346,7 @@ namespace FrameGen
 		UINT presentFlags = Flags & ~static_cast<UINT>(DXGI_PRESENT_ALLOW_TEARING);
 		if (!presentInterval && (swapChainDesc.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING)) {
 			BOOL fullscreen = FALSE;
-			if (FAILED(swapChain->GetFullscreenState(&fullscreen, nullptr)) || !fullscreen)
+			if (SUCCEEDED(swapChain->GetFullscreenState(&fullscreen, nullptr)) && !fullscreen)
 				presentFlags |= DXGI_PRESENT_ALLOW_TEARING;
 		}
 		const HRESULT hrPresentFsr = swapChain->Present(presentInterval, presentFlags);
