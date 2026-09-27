@@ -922,7 +922,9 @@ namespace FrameGen
 				s.fenceWaitBusy ? "CPU poll" : "queue-side wait",
 				savedWait ? "INI saved." : "INI SAVE FAILED.");
 		}
-		ImGui::TextDisabled("%s", busyWait
+		ImGui::TextDisabled("%s", !sc.d3d11Fence
+			? "Forced ON: no shared D3D11 fence, so the wait always polls on the CPU."
+			: busyWait
 			? "ON: CPU blocks until the GPU finishes the frame - no CPU/GPU overlap."
 			: "OFF: wait queued on the D3D11 timeline - CPU builds frame N+1 during frame N.");
 
