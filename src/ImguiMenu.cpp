@@ -761,7 +761,10 @@ namespace FrameGen
 						ImGui::TextDisabled("The json value is what takes effect at launch. Tick the box above to let\n"
 							"the menu write it, or edit that file by hand.");
 				} else {
-					ImGui::TextDisabled("   (no DLSSG-Transfusion.json found - nothing else can override the multiplier here)");
+					// Linux-Bau: die entfernte chinesische Zeile trug ownMult; ohne json
+					// fehlte sonst die Zahl (Standards-Nachtrag 2).
+					ImGui::TextDisabled("Multiplier: own INI %ux (no DLSSG-Transfusion.json found - nothing else can\n"
+						"override the multiplier here)", ownMult);
 				}
 				// 英文原句保留成一行，便于与日志/账本逐字对照
 				ImGui::TextDisabled("   (INI = this plugin's own value | json = what the game reads at launch)");
@@ -821,7 +824,7 @@ namespace FrameGen
 					"Feature 18 evaluate, cost scales with the count", t.layers);
 			}
 			ImGui::TextDisabled("Stacked neural passes per real frame. 1 = off. Not free: N x evaluate cost.");
-			ImGui::TextDisabled("frames: %llu",
+			ImGui::TextDisabled("Status: %s | frames: %llu",
 				NeuralRendering::Renderer::Instance().StatusText(),
 				static_cast<unsigned long long>(NeuralRendering::Renderer::Instance().SuccessfulFrames()));
 		}
@@ -856,9 +859,9 @@ namespace FrameGen
 		ImGui::Text("DLSS: %s  DLSSG: %s",
 			a_fg.streamline.featureDLSS ? "OK" : "-",
 			a_fg.streamline.featureDLSSG ? "OK" : "-");
-		ImGui::Text("%dx%d",
+		ImGui::Text("Refresh: %.0f Hz  |  %dx%d",
 			a_fg.refreshRate, (int)a_fg.screenWidth, (int)a_fg.screenHeight);
-		ImGui::Text("FG switch in GUI");
+		ImGui::Text("Keys: Hold Home = Menu | FG switch in GUI");
 
 		if (ImGui::Button("Save to INI")) {
 			// v0.52：改走统一写回函数（与自动保存同一份键表，不再漏键、不再静默失败）。
