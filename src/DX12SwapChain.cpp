@@ -1591,8 +1591,8 @@ namespace FrameGen
 				std::uint32_t mult = 1;
 				if (dlssgMode)
 					mult = fg.streamline.dlssgFramesToGenerate + 1;
-				else if (fg.fgActive.load())
-					mult = 2;                                          // FSR3 2x
+				else if (fg.fgActive.load() && FidelityFX::GetSingleton()->module)
+					mult = 2;                                          // FSR3 2x (nur mit geladener Laufzeit)
 				// v0.52：同时打出「本次运行真正在跑的 Provider」和「INI 里写的 Provider」。
 				// 只打前者的话，用户在菜单里切了 Provider 会以为"切了没反应"——其实只是没重启。
 				const int cfgProvider = fg.settings.provider;

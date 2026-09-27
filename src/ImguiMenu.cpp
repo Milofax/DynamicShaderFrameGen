@@ -9,6 +9,7 @@
 #include "FrameGen.h"
 
 #include "ImguiMenu.h"
+#include "FidelityFX.h"
 #include "DX12SwapChain.h"
 #include "NeuralRendering/Renderer.h"  // DLSSNR 状态显示
 
@@ -253,7 +254,10 @@ namespace FrameGen
 				mult = static_cast<float>(presented);
 			else
 				tag = " (MFG off)";
-		} else if (a_fg.fgActive.load()) {
+		} else if (a_fg.fgActive.load() && FidelityFX::GetSingleton()->module) {
+			// Linux-Bau: nur wenn die FSR3-Laufzeit wirklich geladen ist. fgActive
+			// allein ist auch ohne FSR3 true (unter vkd3d-proton ist sie entfernt);
+			// dann wurde eine reine Rechengroesse als Bildrate angezeigt.
 			mult = 2.0f;  // FSR3 generates exactly one frame (verified by the dispatch probe)
 		}
 
@@ -616,23 +620,21 @@ namespace FrameGen
 
 		// v0.52：标题别再写 "DLSS Upscaling"——超分在 v0.48 已移除，否则用户会一直找那个
 		// 不存在的开关（"切换 DLSS 没反应"的一部分就来自这类过期文案）。
-		ImGui::TextWrapped("帧生成 + DLSS5 神经渲染（可实时调整）");
 		ImGui::TextWrapped("Frame Generation + DLSS5 Neural Rendering (live adjust)");
-		ImGui::TextDisabled("注意：DLSS 超分已在 v0.48 移除，菜单里没有超分开关。");
-		ImGui::TextDisabled("NOTE: DLSS upscaling was removed in v0.48 - there is no DLSS upscale switch.");
+		ImGui::TextDisabled("NOTE: this Linux build restores DLSS as DLAA only (render scale 1.0).");
 		ImGui::Separator();
 
-		ImGui::Checkbox("总开关  |  Enable (master)", &s.enableFrameGen);
+		ImGui::Checkbox("Enable (master)", &s.enableFrameGen);
 		// v0.7.7：FG 开关直接绑定运行时 fgActive——GUI 里点即生效，不再用 Home 短按
 		bool fgOn = a_fg.fgActive.load();
-		if (ImGui::Checkbox("帧生成 FG  |  Frame Generation (FG)", &fgOn)) {
+		if (ImGui::Checkbox("Frame Generation (FG)", &fgOn)) {
 			a_fg.fgActive.store(fgOn);
 			SKSE::log::info("[FrameGen] Frame generation {} (GUI)", fgOn ? "ENABLED" : "DISABLED");
 		}
 		// v0.7.24 (zurueckgeholt aus v0.48, Linux-Bau): DLSS-Upscale/DLAA-Schalter
-		ImGui::Checkbox("DLSS 超分 / DLAA  |  DLSS Upscale (DLAA rebuild)", &s.enableUpscale);
-		ImGui::Checkbox("强制启用（<120Hz）  |  Force Enable (<120Hz)", &s.forceEnable);
-		ImGui::Checkbox("帧数显示（右上角）  |  FPS Overlay (top-right)", &s.fpsOverlay);
+		ImGui::Checkbox("DLSS Upscale (DLAA rebuild)", &s.enableUpscale);
+		ImGui::Checkbox("Force Enable (<120Hz)", &s.forceEnable);
+		ImGui::Checkbox("FPS Overlay (top-right)", &s.fpsOverlay);
 
 		// v0.25：DLSS-NR 菜单项已移除（NR 改由外部 ReShade 方案提供）
 
@@ -645,7 +647,7 @@ namespace FrameGen
 		// 没有热切方案。所以要保证两点：① 改动立刻写回 INI（否则重启后读回旧值，表现就是
 		// "切了跟没切一样"）；② 明确记录日志 + 界面提示需重启，不再让用户对着一个"没反应"
 		// 的下拉框猜。
-		if (ImGui::Combo("帧生成后端  |  Frame Gen Provider", &s.provider, providers, 2)) {
+		if (ImGui::Combo("Frame Gen Provider", &s.provider, providers, 2)) {
 			const bool saved = SaveSettingsToIni(a_fg);
 			SKSE::log::info("[FrameGen] Provider -> {} ({}) | {} | RESTART REQUIRED (swapchain path is fixed at creation)",
 				s.provider, s.provider == 1 ? "DLSSG" : "FSR3", saved ? "INI saved." : "INI SAVE FAILED.");
@@ -653,16 +655,11 @@ namespace FrameGen
 		const bool providerPending = sc.providerAtCreate >= 0 && s.provider != sc.providerAtCreate;
 		if (providerPending) {
 			ImGui::TextColored(ImVec4(1.0f, 0.72f, 0.2f, 1.0f),
-				"待重启：当前运行 %s，INI 已改为 %s —— 不重启游戏不会生效",
-				sc.providerAtCreate == 1 ? "DLSSG" : "FSR3", s.provider == 1 ? "DLSSG" : "FSR3");
-			ImGui::TextColored(ImVec4(1.0f, 0.72f, 0.2f, 1.0f),
 				"PENDING RESTART: running %s, INI wants %s - no effect until you relaunch the game",
 				sc.providerAtCreate == 1 ? "DLSSG" : "FSR3", s.provider == 1 ? "DLSSG" : "FSR3");
 		}
 		if (s.provider == 0) {
-			ImGui::Text("帧生成后端：FSR3（所有显卡可用）");
 			ImGui::Text("FrameGen: FSR3 tech (all GPUs)");
-			ImGui::TextDisabled("通用插帧，NVIDIA 与 AMD 都能用");
 			ImGui::TextDisabled("Universal frame interpolation - works on NVIDIA & AMD");
 		}
 
@@ -674,7 +671,7 @@ namespace FrameGen
 			int mfg = static_cast<int>(s.dlssgFramesToGenerate) - 1;
 			if (mfg < 0) mfg = 0;
 			if (mfg > 4) mfg = 4;
-			if (ImGui::Combo("倍率（多倍帧生成）  |  MFG Multiplier (DLSSG)", &mfg, mfgModes, IM_ARRAYSIZE(mfgModes))) {
+			if (ImGui::Combo("MFG Multiplier (DLSSG)", &mfg, mfgModes, IM_ARRAYSIZE(mfgModes))) {
 				s.dlssgFramesToGenerate = static_cast<std::uint32_t>(mfg + 1);
 				SaveSettingsToIni(a_fg);
 				SKSE::log::info("[FrameGen] MFG multiplier -> {}x (DLSSGFramesToGenerate={})", s.dlssgFramesToGenerate + 1, s.dlssgFramesToGenerate);
@@ -703,8 +700,7 @@ namespace FrameGen
 			// 便于与日志、账本、N 网描述逐字对照。
 			{
 				bool wt = s.writeTransfusionConfig != 0;
-				if (ImGui::Checkbox("写入 DLSSG-Transfusion.json（需重启）"
-						"  |  Write to DLSSG-Transfusion.json (restart required)", &wt)) {
+				if (ImGui::Checkbox("Write to DLSSG-Transfusion.json (restart required)", &wt)) {
 					s.writeTransfusionConfig = wt ? 1u : 0u;
 					SaveSettingsToIni(a_fg);
 					SKSE::log::info("[FrameGen] WriteTransfusionConfig -> {}", wt ? 1 : 0);
@@ -715,9 +711,6 @@ namespace FrameGen
 								s.dlssgFramesToGenerate + 1);
 					}
 				}
-				ImGui::TextDisabled("本插件 INI 永远会存这个值。游戏启动时真正读的是那个 json ——\n"
-					"它属于 DLSSG-Transfusion，所以只有你勾选后我们才会去动它。\n"
-					"每次写入之前都会自动备份。");
 				ImGui::TextDisabled("Own INI always stores this. The json is what the game actually reads at "
 					"launch - it belongs to DLSSG-Transfusion, so we only touch it when you tick this. "
 					"Backed up automatically before every write.");
@@ -725,32 +718,26 @@ namespace FrameGen
 
 			// v0.50：上限覆盖（老卡多倍帧生成解锁）。0=跟随硬件上报；1..5=抬到 N 个插帧。
 			int ov = static_cast<int>(s.mfgMaxFramesOverride);
-			if (ImGui::SliderInt("上限覆盖  |  MFG Max Override", &ov, 0, 5,
-				ov == 0 ? "关（跟随硬件上限）  |  Off (hardware max)" : "%d")) {
+			if (ImGui::SliderInt("MFG Max Override", &ov, 0, 5,
+				ov == 0 ? "Off (hardware max)" : "%d")) {
 				s.mfgMaxFramesOverride = static_cast<std::uint32_t>(ov < 0 ? 0 : ov);
 				SaveSettingsToIni(a_fg);
 				SKSE::log::info("[FrameGen] MFG max override -> {} (1=2x ... 5=6x)", s.mfgMaxFramesOverride);
 			}
 
 			const char* archNote = s.mfgMaxFramesOverride > 0
-				? "覆盖已开 —— 抬高它只改变我们【请求】多少倍。运行时仍会校验，超出硬件上限\n"
-				  "时会以 eErrorInvalidState 拒绝，除非装了外部 MFG 内核解锁器\n"
-				  "（DLSSG-Transfusion / dlssg_for_sm86 / MFG Bridge）。日志里搜\n"
-				  "'MFG probe: runtime REJECTED' 与 'ACCEPTED' 可分辨。\n"
-				  "  Override ON - raising this only changes what we REQUEST. The runtime still\n"
+				? "Override ON - raising this only changes what we REQUEST. The runtime still\n"
 				  "  validates it and will reject >hwMax with eErrorInvalidState unless an external MFG\n"
 				  "  kernel unlocker (DLSSG-Transfusion / dlssg_for_sm86 / MFG Bridge) is installed.\n"
 				  "  Check the log for 'MFG probe: runtime REJECTED' vs 'ACCEPTED'."
-				: "RTX 50 原生 4x；40/30/20 需要外部内核解锁器。\n"
-				  "v0.51 的阶梯探针会把请求逐级降到运行时可接受的值。\n"
-				  "  RTX 50 does 4x natively. 40/30/20 need an external kernel unlocker.\n"
+				: "RTX 50 does 4x natively. 40/30/20 need an external kernel unlocker.\n"
 				  "  The v0.51 ladder probe steps the request down to whatever the runtime accepts.";
 			ImGui::TextDisabled("%s", archNote);
-			if (s.provider == 0)
-		ImGui::TextDisabled("以上参数只作用于 DLSSG。你现在是 FSR3 —— 值还是会存进 INI，\n"
-			"切到 DLSSG 并重启后才生效。");
-		ImGui::TextDisabled("These apply to DLSSG. You are on FSR3 now - the values are saved to the INI\nand take effect after you switch Provider and restart.");
-		ImGui::TextDisabled("更换后端需要重启游戏。");
+			// Linux-Bau: im Original galt dieses if nur fuer die (entfernte) chinesische
+			// Zeile; der Hinweis "You are on FSR3 now" erschien daher auch mit DLSS-G.
+			if (s.provider == 0) {
+				ImGui::TextDisabled("These apply to DLSSG. You are on FSR3 now - the values are saved to the INI\nand take effect after you switch Provider and restart.");
+			}
 		ImGui::TextDisabled("Provider change needs restart.");
 
 			// v1.46：倍率三态读数。以前这里只有"请求值"，用户没法分辨"菜单改了 / 存了 /
@@ -767,16 +754,13 @@ namespace FrameGen
 					const bool mismatch = jsonMult != ownMult;
 					ImGui::TextColored(mismatch ? ImVec4(1.0f, 0.72f, 0.2f, 1.0f)
 							: ImVec4(0.45f, 0.85f, 0.5f, 1.0f),
-						"倍率：本插件 INI %ux ｜ json %ux%s",
+						"Multiplier: own INI %ux | json %ux%s",
 						ownMult, jsonMult,
-						mismatch ? "  ← 启动时 json 说了算" : "  （一致）");
+						mismatch ? "  <- the json wins at launch" : "  (match)");
 					if (mismatch && !s.writeTransfusionConfig)
-						ImGui::TextDisabled("每次启动真正生效的是 json 里的值。勾上上面的方框让菜单来写它，\n"
-							"或者自己手动编辑那个文件。");
+						ImGui::TextDisabled("The json value is what takes effect at launch. Tick the box above to let\n"
+							"the menu write it, or edit that file by hand.");
 				} else {
-					ImGui::TextDisabled("倍率：本插件 INI %ux ｜ 没找到 DLSSG-Transfusion.json —— 该 json 是游戏\n"
-						"启动时唯一读取的来源，所以本机上没有别的东西能覆盖它。",
-						ownMult);
 					ImGui::TextDisabled("   (no DLSSG-Transfusion.json found - nothing else can override the multiplier here)");
 				}
 				// 英文原句保留成一行，便于与日志/账本逐字对照
@@ -795,10 +779,9 @@ namespace FrameGen
 
 		// ---- DLSS5 Neural Rendering (NGX Feature 18) ----
 		ImGui::Separator();
-		ImGui::Text("DLSS5 神经渲染（NGX Feature 18）");
 		ImGui::Text("DLSS5 Neural Rendering (NGX Feature 18)");
 		bool nrOn = s.neuralRenderingEnabled;
-		if (ImGui::Checkbox("启用 DLSS 神经渲染  |  Enable DLSS Neural Rendering", &nrOn)) {
+		if (ImGui::Checkbox("Enable DLSS Neural Rendering", &nrOn)) {
 			s.neuralRenderingEnabled = nrOn;
 			// v0.42：DLSSNR 与 FG 串联（不再互斥）——DLSSNR 处理画面后 FG 在结果上插帧。
 			// 若叠加闪烁再回退互斥。开 DLSSNR 不再自动关 FG。
@@ -812,35 +795,33 @@ namespace FrameGen
 		}
 		if (s.neuralRenderingEnabled) {
 			auto& t = a_fg.nrTuning;
-			ImGui::SliderFloat("强度  |  Intensity", &t.intensity, 0.0f, 2.0f, "%.2f");
-			ImGui::SliderFloat("局部色调  |  Local Tone", &t.localToneStrength, 0.0f, 2.0f, "%.2f");
-			ImGui::SliderFloat("局部结构  |  Local Structure", &t.localStructureStrength, 0.0f, 2.0f, "%.2f");
-			ImGui::SliderFloat("皮肤结构  |  Skin Structure", &t.skinStructureStrength, 0.0f, 2.0f, "%.2f");
+			ImGui::SliderFloat("Intensity", &t.intensity, 0.0f, 2.0f, "%.2f");
+			ImGui::SliderFloat("Local Tone", &t.localToneStrength, 0.0f, 2.0f, "%.2f");
+			ImGui::SliderFloat("Local Structure", &t.localStructureStrength, 0.0f, 2.0f, "%.2f");
+			ImGui::SliderFloat("Skin Structure", &t.skinStructureStrength, 0.0f, 2.0f, "%.2f");
 			static const char* nrStyles[] = { "Style 0", "Style 1", "Style 2", "Style 3" };
 			int style = static_cast<int>(t.style);
-			if (ImGui::Combo("风格  |  Style", &style, nrStyles, IM_ARRAYSIZE(nrStyles)))
+			if (ImGui::Combo("Style", &style, nrStyles, IM_ARRAYSIZE(nrStyles)))
 				t.style = static_cast<std::uint32_t>(style);
-			ImGui::Checkbox("自动遮罩  |  Automatic Mask", &t.useAutoMask);
-			ImGui::Checkbox("UI 校正  |  UI Correction", &t.uiCorrection);
+			ImGui::Checkbox("Automatic Mask", &t.useAutoMask);
+			ImGui::Checkbox("UI Correction", &t.uiCorrection);
 			// v0.44：DLSSNR 输入分辨率缩放（性能优化）。低 = 快但细节少。
-			if (ImGui::SliderFloat("神经渲染分辨率缩放  |  DLSSNR Render Scale", &t.renderScale, 0.25f, 1.0f, "%.2f"))
+			if (ImGui::SliderFloat("DLSSNR Render Scale", &t.renderScale, 0.25f, 1.0f, "%.2f"))
 				NeuralRendering::Renderer::Instance().ResetHistory();
-			ImGui::TextDisabled("越低越快（FP8 运算更少）但细节更少。0.75 ≈ 输入 1080p。");
 			ImGui::TextDisabled("Lower = faster (fewer FP8 ops) but less detail. 0.75 = 1080p in.");
 			// v1.45：多层神经渲染 —— 同一帧内把神经渲染串联 N 遍。每层是一个独立的
 			// NGX Feature 18 实例（各持有自己的时域历史），所以成本与显存都按 N 倍计。
 			// 改层数时顺手复位历史：新层首帧本来就会带 Reset=1，复位让所有层同步重新起算。
 			int nrLayers = static_cast<int>(t.layers);
-			if (ImGui::SliderInt("神经渲染层数  |  DLSS5 Layers", &nrLayers, 1, static_cast<int>(NeuralRendering::kMaxNRLayers))) {
+			if (ImGui::SliderInt("DLSS5 Layers", &nrLayers, 1, static_cast<int>(NeuralRendering::kMaxNRLayers))) {
 				t.layers = static_cast<std::uint32_t>(nrLayers);
 				NeuralRendering::Renderer::Instance().ResetHistory();
 				SaveSettingsToIni(a_fg);
 				SKSE::log::info("[FrameGen] DLSSNR layers -> {} (GUI) | each layer is one more "
 					"Feature 18 evaluate, cost scales with the count", t.layers);
 			}
-			ImGui::TextDisabled("每个真实帧叠加 N 遍神经渲染。1 = 关闭。不是免费的：成本 ≈ N × 单次 evaluate。");
 			ImGui::TextDisabled("Stacked neural passes per real frame. 1 = off. Not free: N x evaluate cost.");
-			ImGui::TextDisabled("状态  Status: %s | frames: %llu",
+			ImGui::TextDisabled("frames: %llu",
 				NeuralRendering::Renderer::Instance().StatusText(),
 				static_cast<unsigned long long>(NeuralRendering::Renderer::Instance().SuccessfulFrames()));
 		}
@@ -858,7 +839,7 @@ namespace FrameGen
 		// 等一个永不 signal 的栅栏时（2026-09-18 18:23 那次）。
 		ImGui::Separator();
 		bool busyWait = s.fenceWaitBusy;
-		if (ImGui::Checkbox("Present 里忙等栅栏（CPU 轮询 GPU）  |  Busy-wait fence in Present (CPU polls the GPU)", &busyWait)) {
+		if (ImGui::Checkbox("Busy-wait fence in Present (CPU polls the GPU)", &busyWait)) {
 			s.fenceWaitBusy = busyWait;
 			const bool savedWait = SaveSettingsToIni(a_fg);
 			SKSE::log::info("[FrameGen] FenceWaitBusy -> {} ({}) | {} | live, no restart needed",
@@ -867,29 +848,27 @@ namespace FrameGen
 				savedWait ? "INI saved." : "INI SAVE FAILED.");
 		}
 		ImGui::TextDisabled("%s", busyWait
-			? "开：CPU 一直阻塞到 GPU 画完本帧 —— CPU 与 GPU 不会重叠。\n"
-			  "  ON: CPU blocks until the GPU finishes the frame - no CPU/GPU overlap."
-			: "关：等待排到 D3D11 队列上 —— CPU 在 GPU 还在画第 N 帧时就先准备第 N+1 帧（更快）。\n"
-			  "  OFF: wait queued on the D3D11 timeline - CPU builds frame N+1 during frame N.");
+			? "ON: CPU blocks until the GPU finishes the frame - no CPU/GPU overlap."
+			: "OFF: wait queued on the D3D11 timeline - CPU builds frame N+1 during frame N.");
 
 		ImGui::Separator();
-		ImGui::Text("插帧状态  FG active: %s", a_fg.fgActive.load() ? "ON" : "OFF");
+		ImGui::Text("FG active: %s", a_fg.fgActive.load() ? "ON" : "OFF");
 		ImGui::Text("DLSS: %s  DLSSG: %s",
 			a_fg.streamline.featureDLSS ? "OK" : "-",
 			a_fg.streamline.featureDLSSG ? "OK" : "-");
-		ImGui::Text("刷新率  Refresh: %.0f Hz  |  %dx%d",
+		ImGui::Text("%dx%d",
 			a_fg.refreshRate, (int)a_fg.screenWidth, (int)a_fg.screenHeight);
-		ImGui::Text("热键  Keys: Hold Home = Menu | FG switch in GUI");
+		ImGui::Text("FG switch in GUI");
 
-		if (ImGui::Button("保存到 INI  |  Save to INI")) {
+		if (ImGui::Button("Save to INI")) {
 			// v0.52：改走统一写回函数（与自动保存同一份键表，不再漏键、不再静默失败）。
 			const bool saved = SaveSettingsToIni(a_fg);
 			if (saved)
 				ImGui::TextColored(ImVec4(0.2f, 1.0f, 0.4f, 1.0f),
-					"已保存（结果见日志）  |  Saved (see log for result)");
+					"Saved (see log for result)");
 			else
 				ImGui::TextColored(ImVec4(1.0f, 0.3f, 0.3f, 1.0f),
-					"保存失败 —— 见日志  |  Save FAILED - see log");
+					"Save FAILED - see log");
 		}
 
 		ImGui::End();
