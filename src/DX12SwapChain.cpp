@@ -1730,7 +1730,13 @@ namespace FrameGen
 		// 惰性创建包 try/catch：失败降级直通（无插帧但有画面），不抛异常穿透 Present。
 		// v0.5.7（CS 方案）：depth 自建 R32_FLOAT（可共享），mvec 引擎格式原样（可共享）。
 		// v0.6：FSR3 FG（Provider=0）也需要 depth/mvec 共享纹理 → 条件去掉 dlssgMode 限制
-		if ((dlssgMode || FidelityFX::GetSingleton()->module) && (!depthWrapped || !mvecWrapped)) {
+		// Linux-Bau (Astra-Review #9): Neural Rendering liest genau diese Guides
+		// (depthWrapped/mvecWrapped, NR-Aufruf unten). Sie entstanden nur fuer DLSS-G
+		// oder FSR3-FG; mit Provider=0 ohne FSR3-Laufzeit (unter vkd3d-proton
+		// entfernt, sie stuerzt dort ab) bekam NR nie Eingaben.
+		const bool guidesWanted = dlssgMode || FidelityFX::GetSingleton()->module ||
+			fg.settings.neuralRenderingEnabled;
+		if (guidesWanted && (!depthWrapped || !mvecWrapped)) {
 			static bool lazyFailLogged = false;
 			try {
 				if (auto* renderer = RE::BSGraphics::Renderer::GetSingleton()) {
@@ -1776,7 +1782,7 @@ namespace FrameGen
 		// v0.6：FSR3 FG 同样需要 → 条件去掉 dlssgMode 限制
 		// v0.7.8：depth/mvec 共享纹理固定 = 输出分辨率（4K，FSR3 FG 要求与 color 同尺寸），
 		// 引擎 depth/mvec 是渲染尺寸（低）→ 都走 shader 采样放大（CopyResource 尺寸不匹配）
-		if ((dlssgMode || FidelityFX::GetSingleton()->module) && depthWrapped && mvecWrapped) {
+		if (guidesWanted && depthWrapped && mvecWrapped) {
 			if (auto* renderer = RE::BSGraphics::Renderer::GetSingleton()) {
 				auto& depthTex = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
 				auto& mvecTex = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMOTION_VECTOR];
@@ -1996,15 +2002,21 @@ namespace FrameGen
 		m_stage = "cmdlist Reset";
 		DX::ThrowIfFailed(commandLists[frameIndex]->Reset(commandAllocators[frameIndex].get(), nullptr));
 
+		// v0.58: the single per-frame advance point. Drives both the new-frame
+		// test in EnsureFrameToken and the frame index handed to
+		// slGetNewFrameToken. Must run before any SL call of this frame.
+		// Linux-Bau: vor den dlssgMode-Zweig gezogen. Die zurueckgeholte DLAA-
+		// Auswertung (OnMainPostProcessing -> EvaluateDLSS) holt ihr Token ebenfalls
+		// ueber EnsureFrameToken; lief der Zaehler nur mit Frame Generation, bekam
+		// DLAA ohne FG nie ein neues Token -> slSetConstants 27 (Duplicated
+		// Constants), wie in der v0.48-DLL gemessen.
+		++fg.streamline.frameSerial;
+
 		// v0.3：DLSSG 模式——NVIDIA 插帧（输入=游戏画面共享纹理，输出=D3D12 backbuffer）
 		if (dlssgMode) {
 			// v0.37（对齐 open-shaders EnsureFrameToken）：帧开头统一获取本帧 token——
 			// ReflexSleep/PCL marker/EvaluateDLSSG 全部用同一 token（之前 ReflexSleep
 			// 用旧 token、EvaluateDLSSG 才取新 → 同帧 marker 跨 token → RSYNC 错位）。
-			// v0.58: the single per-frame advance point. Drives both the
-			// new-frame test in EnsureFrameToken and the frame index handed to
-			// slGetNewFrameToken. Must run before any SL call of this frame.
-			++fg.streamline.frameSerial;
 			fg.streamline.EnsureFrameToken();
 			// v0.32（对齐 open-shaders Streamline.cpp:890-924）：Reflex sleep 先于
 			// PCL marker——RSYNC（vblank 同步 pacing）建立的必需输入。slReflexSleep

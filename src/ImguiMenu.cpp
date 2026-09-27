@@ -406,6 +406,10 @@ namespace FrameGen
 			<< "WriteTransfusionConfig=" << s.writeTransfusionConfig << "\n"
 			<< "ReflexFpsLimit=" << s.reflexFpsLimit << "\n"
 			<< "MenuDisableFrameGen=" << (s.menuDisableFrameGen ? 1 : 0) << "\n"
+			// Linux-Bau (Astra-Review #10): beide v1.52-Schalter fehlten hier; ein Save
+			// setzte sie beim naechsten Start still auf den Standard 1 zurueck.
+			<< "MenuDrawHook=" << (s.menuDrawHook ? 1 : 0) << "\n"
+			<< "PollInputHook=" << (s.pollInputHook ? 1 : 0) << "\n"
 			<< "InteropFenceWait=" << (s.interopFenceWait ? 1 : 0) << "\n"
 			<< "FenceWaitBusy=" << (s.fenceWaitBusy ? 1 : 0) << "\n"
 			<< "MenuGuardFader=" << (s.menuGuardFader ? 1 : 0) << "\n"

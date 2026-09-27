@@ -165,6 +165,13 @@ namespace NeuralRendering
 		const std::uint64_t readyValue = ++fenceValue_;
 		HRESULT result = context11_->Signal(fence11_.Get(), readyValue);
 		if (FAILED(result)) return RecordFailure(result);
+		// Linux-Bau (Astra-Review B3): das Signal muss abgeschickt sein, sonst
+		// wartet die D3D12-Queue, bis D3D11 seinen Befehlspuffer irgendwann von
+		// selbst leert (meist erst beim Present). Neural Rendering startet dann
+		// verspaetet, und D3D11 wartet danach auf Neural Rendering - beide Haelften
+		// laufen hintereinander. dlss5-bridge flusht an derselben Stelle
+		// (src/bridge.inc, "Flush" nach Signal).
+		context11_->Flush();
 		result = queue12_->Wait(fence12_.Get(), readyValue);
 		if (FAILED(result)) return RecordFailure(result);
 		result = commandContext.allocator->Reset();
@@ -204,7 +211,13 @@ namespace NeuralRendering
 
 	bool D3D12Interop::WaitForFence(std::uint64_t value)
 	{
-		if (!value || fence12_->GetCompletedValue() >= value)
+		const std::uint64_t completed = fence12_->GetCompletedValue();
+		// Linux-Bau (Astra-Review B3): UINT64_MAX meldet ein entferntes Geraet,
+		// nicht "alles fertig". Wer danach Ressourcen freigibt, gibt womoeglich
+		// noch benutzte frei.
+		if (completed == UINT64_MAX)
+			return RecordFailure(DXGI_ERROR_DEVICE_REMOVED);
+		if (!value || completed >= value)
 			return true;
 		const HRESULT result = fence12_->SetEventOnCompletion(value, fenceEvent_);
 		if (FAILED(result)) return RecordFailure(result);
