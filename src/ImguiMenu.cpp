@@ -625,6 +625,8 @@ namespace FrameGen
 			a_fg.fgActive.store(fgOn);
 			SKSE::log::info("[FrameGen] Frame generation {} (GUI)", fgOn ? "ENABLED" : "DISABLED");
 		}
+		// v0.7.24 (zurueckgeholt aus v0.48, Linux-Bau): DLSS-Upscale/DLAA-Schalter
+		ImGui::Checkbox("DLSS 超分 / DLAA  |  DLSS Upscale (DLAA rebuild)", &s.enableUpscale);
 		ImGui::Checkbox("强制启用（<120Hz）  |  Force Enable (<120Hz)", &s.forceEnable);
 		ImGui::Checkbox("帧数显示（右上角）  |  FPS Overlay (top-right)", &s.fpsOverlay);
 
@@ -777,6 +779,13 @@ namespace FrameGen
 				ImGui::TextDisabled("   (INI = this plugin's own value | json = what the game reads at launch)");
 			}
 		}
+
+		ImGui::Separator();
+		const char* qualityModes[] = { "DLAA", "Quality", "Balanced", "Performance", "Ultra Performance" };
+		ImGui::Combo("DLSS Quality Mode", &s.qualityMode, qualityModes, 5);
+		const char* presets[] = { "Auto", "J", "K", "L", "M" };
+		ImGui::Combo("DLSS Preset", &s.presetDLSS, presets, 5);
+		ImGui::SliderFloat("Sharpness", &s.sharpness, 0.0f, 1.0f, "%.2f");
 
 		// ---- DLSS5 Neural Rendering (NGX Feature 18) ----
 		ImGui::Separator();

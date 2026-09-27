@@ -539,6 +539,57 @@ namespace FrameGen
 		d3d11Context->VSSetShader(nullptr, nullptr, 0);
 	}
 
+	// v0.7.8：color 采样放大拷贝（超分失败兜底：游戏画面渲染尺寸 → colorOut 4K）
+	void DX12SwapChain::CopyColorToShared(ID3D11ShaderResourceView* a_colorSRV, ID3D11RenderTargetView* a_colorRTV)
+	{
+		if (!colorCopyReady && !colorCopyFailed) {
+			try {
+				EnsureUpscaleStates();
+				if (!copyColorPS) {
+					auto psBlob = CompileShaderFromFile(L"Data\\Shaders\\Upscaling\\CopyColorToSharedBufferPS.hlsl", "PSHADER", "ps_5_0");
+					DX::ThrowIfFailed(d3d11Device->CreatePixelShader(psBlob->GetBufferPointer(), psBlob->GetBufferSize(), nullptr, copyColorPS.put()));
+				}
+				colorCopyReady = true;
+				SKSE::log::info("[FrameGen] color-copy shaders ready (CopyColorToSharedBufferPS)");
+			} catch (const DX::com_exception& e) {
+				colorCopyFailed = true;
+				SKSE::log::warn("[FrameGen] color-copy shader init failed - fallback copy disabled ({})", e.what());
+				return;
+			}
+		}
+		if (!colorCopyReady)
+			return;
+
+		D3D11_VIEWPORT viewport = {};
+		viewport.TopLeftX = 0.0f;
+		viewport.TopLeftY = 0.0f;
+		viewport.Width = static_cast<float>(swapChainDesc.Width);
+		viewport.Height = static_cast<float>(swapChainDesc.Height);
+		viewport.MinDepth = 0.0f;
+		viewport.MaxDepth = 1.0f;
+		d3d11Context->RSSetViewports(1, &viewport);
+
+		d3d11Context->IASetInputLayout(nullptr);
+		d3d11Context->IASetVertexBuffers(0, 0, nullptr, nullptr, nullptr);
+		d3d11Context->IASetIndexBuffer(nullptr, DXGI_FORMAT_UNKNOWN, 0);
+		d3d11Context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		d3d11Context->VSSetShader(upscaleVS.get(), nullptr, 0);
+		d3d11Context->RSSetState(upscaleRasterizerState.get());
+		d3d11Context->OMSetBlendState(upscaleBlendState.get(), nullptr, 0xffffffff);
+
+		ID3D11ShaderResourceView* srvViews[1] = { a_colorSRV };
+		d3d11Context->PSSetShaderResources(0, 1, srvViews);
+		ID3D11RenderTargetView* rtvViews[1] = { a_colorRTV };
+		d3d11Context->OMSetRenderTargets(1, rtvViews, nullptr);
+		d3d11Context->PSSetShader(copyColorPS.get(), nullptr, 0);
+		d3d11Context->Draw(3, 0);
+
+		ID3D11ShaderResourceView* nullSrv[1] = { nullptr };
+		d3d11Context->PSSetShaderResources(0, 1, nullSrv);
+		d3d11Context->OMSetRenderTargets(0, nullptr, nullptr);
+		d3d11Context->PSSetShader(nullptr, nullptr, 0);
+		d3d11Context->VSSetShader(nullptr, nullptr, 0);
+	}
 
 	void DX12SwapChain::SetD3D11Device(ID3D11Device* a_d3d11Device)
 	{
