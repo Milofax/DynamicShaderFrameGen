@@ -171,8 +171,16 @@ namespace FrameGen
 			const float kUpscaleRatios[5] = { 1.0f, 2.0f / 3.0f, 0.585f, 0.5f, 0.333f };
 			const std::uint32_t qm = a_qualityMode < 5 ? a_qualityMode : 0;
 			const float customScale = Get().settings.renderResolutionScale;
-			renderScaleX = renderScaleY =
-				customScale > 0.0f ? std::clamp(customScale, 0.30f, 1.0f) : kUpscaleRatios[qm];
+			const float requested = customScale > 0.0f ? std::clamp(customScale, 0.30f, 1.0f) : kUpscaleRatios[qm];
+			// Linux-Bau (Review Runde 2: Spec 2, Architektur P4): nur DLAA. Mit
+			// Massstab < 1 kopiert der zurueckgeholte Pfad Texturen verschiedener
+			// Groesse per CopyResource und gibt den vollen statt des aktiven
+			// DRS-Ausschnitts an DLSS - genau die Geisterbilder, fuer die der Autor
+			// die Hochskalierung entfernt hat.
+			if (requested < 1.0f)
+				SKSE::log::warn("[FrameGen] QualityMode={} / RenderResolutionScale={:.2f} ignored: "
+					"this build supports DLAA only (render scale 1.0)", a_qualityMode, customScale);
+			renderScaleX = renderScaleY = 1.0f;
 			renderWidth = static_cast<std::uint32_t>(std::max(1, static_cast<int>(swapChainDesc.Width * renderScaleX)));
 			renderHeight = static_cast<std::uint32_t>(std::max(1, static_cast<int>(swapChainDesc.Height * renderScaleY)));
 			SKSE::log::info("[FrameGen] Render scale {:.3f} -> {}x{} render / {}x{} output",
@@ -1683,6 +1691,17 @@ namespace FrameGen
 		// present to breaks. So: no interop, no fences, no frame generation while
 		// unfocused - one present that cannot wait, then out. This removes the deadlock
 		// by construction rather than trying to out-run it.
+		// v0.58: the single per-frame advance point. Drives both the new-frame
+		// test in EnsureFrameToken and the frame index handed to
+		// slGetNewFrameToken. Must run before any SL call of this frame.
+		// Linux-Bau: hierher gezogen, vor den Fokus-Umweg und vor den dlssgMode-
+		// Zweig. Die zurueckgeholte DLAA-Auswertung (OnMainPostProcessing ->
+		// EvaluateDLSS) holt ihr Token ebenfalls ueber EnsureFrameToken und laeuft
+		// auch ohne Fokus weiter (bAlwaysActive=1); ohne Fortschritt hier bekaeme
+		// sie nie ein neues Token -> slSetConstants 27 (Review Runde 2: Spec 1,
+		// Architektur P1).
+		++fg.streamline.frameSerial;
+
 		if (!winFocused) {
 			m_stage = "unfocused bypass";
 			// The only place DO_NOT_WAIT is correct: nothing downstream of this present
@@ -2001,16 +2020,6 @@ namespace FrameGen
 		DX::ThrowIfFailed(commandAllocators[frameIndex]->Reset());
 		m_stage = "cmdlist Reset";
 		DX::ThrowIfFailed(commandLists[frameIndex]->Reset(commandAllocators[frameIndex].get(), nullptr));
-
-		// v0.58: the single per-frame advance point. Drives both the new-frame
-		// test in EnsureFrameToken and the frame index handed to
-		// slGetNewFrameToken. Must run before any SL call of this frame.
-		// Linux-Bau: vor den dlssgMode-Zweig gezogen. Die zurueckgeholte DLAA-
-		// Auswertung (OnMainPostProcessing -> EvaluateDLSS) holt ihr Token ebenfalls
-		// ueber EnsureFrameToken; lief der Zaehler nur mit Frame Generation, bekam
-		// DLAA ohne FG nie ein neues Token -> slSetConstants 27 (Duplicated
-		// Constants), wie in der v0.48-DLL gemessen.
-		++fg.streamline.frameSerial;
 
 		// v0.3：DLSSG 模式——NVIDIA 插帧（输入=游戏画面共享纹理，输出=D3D12 backbuffer）
 		if (dlssgMode) {

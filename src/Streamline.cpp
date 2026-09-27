@@ -1983,6 +1983,14 @@ namespace FrameGen
 		// climbing fail=27 (eErrorDuplicatedConstants) means the frame slot is
 		// not advancing, constants stay stale, and every generated frame is
 		// reprojected with old motion/jitter -> flicker.
+		// Linux-Bau (Review Runde 2, Architektur P1): EnsureFrameToken gibt im selben
+		// Frame dasselbe Token zurueck; ein zweiter Aufruf von slSetConstants damit
+		// ist genau eErrorDuplicatedConstants (27). Zwei Hooks (Post-Processing und
+		// Menue) koennen DLSS im selben Frame auswerten - die Constants gehoeren aber
+		// zum Frame, nicht zur Auswertung: einmal pro Seriennummer.
+		if (constantsSerial == frameSerial)
+			return;
+		constantsSerial = frameSerial;
 		if (SL_FAILED(r, slSetConstants(c, *frameToken, viewport))) {
 			++diag.constsFail;
 			diag.constsLastR = static_cast<std::int32_t>(r);
@@ -2001,7 +2009,10 @@ namespace FrameGen
 	void Streamline::SetDLSSOptions(std::uint32_t a_outputWidth, const Settings& a_settings)
 	{
 		sl::DLSSOptions opts{};
-		switch (a_settings.qualityMode) {
+		// Linux-Bau: nur DLAA (siehe Render scale in DX12SwapChain). Ein anderer
+		// Modus hier bei voller Renderaufloesung wuerde DLSS einen Massstab melden,
+		// der nicht gerendert wird.
+		switch (0u /* statt a_settings.qualityMode */) {
 		case 1:
 			opts.mode = sl::DLSSMode::eMaxQuality;
 			break;

@@ -214,6 +214,8 @@ namespace FrameGen
 		bool menuResetPending = false;
 
 		std::uint32_t frameSerial = 0;
+		// Seriennummer, fuer die slSetConstants zuletzt gerufen wurde (Linux-Bau).
+		std::uint32_t constantsSerial = UINT32_MAX;
 		HMODULE interposer = nullptr;
 
 		// SL Interposer 函数

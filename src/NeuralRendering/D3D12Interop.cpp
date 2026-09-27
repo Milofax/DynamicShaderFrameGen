@@ -141,6 +141,11 @@ namespace NeuralRendering
 		if (!initialized_ || recording_ || !commandList) return RecordFailure(E_UNEXPECTED);
 
 		const std::uint64_t completedValue = fence12_->GetCompletedValue();
+		// Linux-Bau (Review Runde 2, Architektur P2): UINT64_MAX ist Geraeteverlust.
+		// Unten gilt "completedValue >= pendingValue" als frei - mit UINT64_MAX waere
+		// jeder Kontext "frei" und sein Allocator wuerde zurueckgesetzt.
+		if (completedValue == UINT64_MAX)
+			return RecordFailure(DXGI_ERROR_DEVICE_REMOVED);
 		std::size_t contextIndex = kCommandContextCount;
 		for (std::size_t offset = 0; offset < kCommandContextCount; ++offset) {
 			const std::size_t candidate = (commandContextCursor_ + offset) % kCommandContextCount;
@@ -219,12 +224,29 @@ namespace NeuralRendering
 			return RecordFailure(DXGI_ERROR_DEVICE_REMOVED);
 		if (!value || completed >= value)
 			return true;
-		const HRESULT result = fence12_->SetEventOnCompletion(value, fenceEvent_);
-		if (FAILED(result)) return RecordFailure(result);
-		const DWORD waitResult = WaitForSingleObject(fenceEvent_, 250);
-		if (waitResult != WAIT_OBJECT_0)
-			return RecordFailure(waitResult == WAIT_TIMEOUT ? HRESULT_FROM_WIN32(ERROR_TIMEOUT) :
-			                                                        HRESULT_FROM_WIN32(GetLastError()));
+		// Linux-Bau (Review Runde 2: Spec 3, Architektur P2): das Aufwachen allein
+		// beweist nichts. fenceEvent_ ist ein Auto-Reset-Event; eine Anmeldung aus
+		// einem frueheren, abgelaufenen Warten kann es spaeter setzen, und ein
+		// Geraeteverlust setzt es ebenfalls. Nach jedem Aufwachen deshalb den Fence
+		// selbst fragen; innerhalb derselben 250 ms erneut anmelden und warten.
+		const ULONGLONG deadline = GetTickCount64() + 250;
+		for (;;) {
+			const HRESULT result = fence12_->SetEventOnCompletion(value, fenceEvent_);
+			if (FAILED(result)) return RecordFailure(result);
+			const ULONGLONG now = GetTickCount64();
+			const DWORD remaining = now < deadline ? static_cast<DWORD>(deadline - now) : 0;
+			const DWORD waitResult = WaitForSingleObject(fenceEvent_, remaining);
+			if (waitResult != WAIT_OBJECT_0)
+				return RecordFailure(waitResult == WAIT_TIMEOUT ? HRESULT_FROM_WIN32(ERROR_TIMEOUT) :
+				                                                        HRESULT_FROM_WIN32(GetLastError()));
+			const std::uint64_t reached = fence12_->GetCompletedValue();
+			if (reached == UINT64_MAX)
+				return RecordFailure(DXGI_ERROR_DEVICE_REMOVED);
+			if (reached >= value)
+				break;
+			if (GetTickCount64() >= deadline)
+				return RecordFailure(HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+		}
 		lastError_ = S_OK;
 		return true;
 	}
