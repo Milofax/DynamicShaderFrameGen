@@ -153,7 +153,11 @@ namespace FrameGen
 		winrt::com_ptr<ID3D11Fence> d3d11ReadyFence;
 		winrt::com_ptr<ID3D12Fence> d3d12ReadyFence;
 		WrappedResource* presentWrapped[2] = { nullptr, nullptr };
-		UINT64 pipelinedLastValue = 0;   // fenceValue des letzten Bildes, das in presentWrapped kopiert wurde
+		// fenceValue steigt zweimal pro Bild (D3D11-Seite ungerade, D3D12-Seite gerade),
+		// deshalb ein eigener Bildzaehler fuer Puffer und ReadyFence.
+		UINT64 readyValue = 0;           // zuletzt von D3D11 signalisierter ReadyFence-Wert
+		UINT64 lastD3D12Signal = 0;      // F-Wert des letzten D3D12-Signals (Nicht-DLSS-G-Pfad)
+		bool pipelineHasFrame = false;   // das vorige Bild lief ueber die Pipeline, sein Puffer ist gueltig
 
 		// v0.33：DLSSG 三缓冲（SL pacer 余量），FSR3 双缓冲
 		winrt::com_ptr<ID3D12Resource> swapChainBuffers[3];

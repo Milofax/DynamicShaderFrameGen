@@ -2002,25 +2002,39 @@ namespace FrameGen
 		WrappedResource* pipelinedSource = nullptr;
 		const bool pipelined = !dlssgMode && Get().settings.pipelinedPresent &&
 			presentWrapped[0] && presentWrapped[1] && d3d11ReadyFence && d3d12ReadyFence;
-		if (pipelined) {
+		bool pipelineOrdered = pipelined;
+		if (pipelined && lastD3D12Signal && d3d11Fence) {
+			// Der Puffer, den dieses Bild beschreibt, wurde im vorigen Bild von D3D12
+			// gelesen. Die Ordnung darauf steht hier ausdruecklich auf der D3D11-Queue -
+			// auch wenn das Warten am Bildende im CPU-Modus abgelaufen oder gescheitert
+			// ist (Review Pipeline, Befund 2). Scheitert auch das, gilt fuer dieses Bild
+			// der Weg des Autors.
+			m_stage = "d3d11 Wait(pipeline slot)";
+			pipelineOrdered = SUCCEEDED(d3d11Context->Wait(d3d11Fence.get(), lastD3D12Signal));
+		}
+		if (pipelineOrdered) {
 			m_stage = "d3d11 pipelined copy";
+			const UINT64 ready = ++readyValue;
 			WrappedResource* src = colorOutWrapped ? colorOutWrapped : swapChainBufferWrapped;
-			d3d11Context->CopyResource(presentWrapped[fenceValue % 2]->resource11, src->resource11);
-			DX::ThrowIfFailed(d3d11Context->Signal(d3d11ReadyFence.get(), fenceValue));
-			// Erstes Bild (oder nach Unterbrechung, z.B. Fokus-Umweg): es gibt kein
-			// fertiges Vorbild, also dieses eine Mal das laufende Bild abwarten.
-			const bool havePrevious = pipelinedLastValue + 1 == fenceValue;
-			const UINT64 waitFor = havePrevious ? fenceValue - 1 : fenceValue;
+			d3d11Context->CopyResource(presentWrapped[ready % 2]->resource11, src->resource11);
+			DX::ThrowIfFailed(d3d11Context->Signal(d3d11ReadyFence.get(), ready));
+			// Erstes Bild, nach dem Einschalten oder nach einem Bild auf dem alten Weg:
+			// kein gueltiges Vorbild, also dieses eine Mal das laufende Bild abwarten.
+			const UINT64 waitFor = pipelineHasFrame ? ready - 1 : ready;
 			m_stage = "d3d12 queue Wait(ready)";
 			DX::ThrowIfFailed(commandQueue->Wait(d3d12ReadyFence.get(), waitFor));
 			pipelinedSource = presentWrapped[waitFor % 2];
-			pipelinedLastValue = fenceValue;
+			pipelineHasFrame = true;
 		} else if (kD3D12WaitsOnD3D11) {
 			m_stage = "d3d11 Signal(fence)";
 			DX::ThrowIfFailed(d3d11Context->Signal(d3d11Fence.get(), fenceValue));
 			m_stage = "d3d12 queue Wait";
 			DX::ThrowIfFailed(commandQueue->Wait(d3d12Fence.get(), fenceValue));
 		}
+		// Jedes Bild ohne Pipeline (Schalter aus, DLSS-G, gescheiterte Ordnung)
+		// macht das Vorbild in presentWrapped ungueltig.
+		if (!pipelineOrdered)
+			pipelineHasFrame = false;
 		// fenceValue is still advanced once per frame: the D3D12 side Signals it
 		// after Present, and the D3D11 side waits on it. Only the D3D12->D3D11
 		// wait is withdrawn.
@@ -2404,6 +2418,7 @@ namespace FrameGen
 		// 等 D3D12 完成
 		m_stage = "d3d12 queue Signal";
 		DX::ThrowIfFailed(commandQueue->Signal(d3d12Fence.get(), fenceValue));
+		lastD3D12Signal = fenceValue;   // Linux-Bau: Ordnungspunkt fuer PipelinedPresent
 		m_stage = "d3d11 Wait";
 		// v1.03b: bounded, same as the menu-block path above. Both sites wrote
 		// the "d3d11 Wait" the watchdog reported for 19.7 s while the process
