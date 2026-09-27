@@ -764,7 +764,10 @@ namespace FrameGen
 		// Skyrim SE 上恒为 nullptr——v0.7.17 已实锤，OnMenuDrawStart 里跑不了）。
 		// 见 DX12SwapChain.cpp Present 的 DLSSNR 集成块（后缓冲作 color 输入）。
 
-		if (dx12SwapChain.dlssgMode || !fgActive.load() || !streamline.featureDLSS || !GetFrameBuffer())
+		// Linux-Bau (Menue-Audit): auch dieser Zweitpfad gehoert zum DLAA-Schalter;
+		// ohne diese Pruefung wertete er bei ausgeschaltetem DLAA weiter aus.
+		if (dx12SwapChain.dlssgMode || !fgActive.load() || !streamline.featureDLSS || !GetFrameBuffer() ||
+			!settings.enableUpscale)
 			return;
 		if (!dx12SwapChain.colorOutWrapped || !dx12SwapChain.d3d11Context)
 			return;

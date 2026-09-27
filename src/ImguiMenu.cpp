@@ -427,6 +427,11 @@ namespace FrameGen
 			<< "StreamlineLogLevel=" << s.streamlineLogLevel << "\n"
 			<< "ToggleKey=0x" << std::hex << s.toggleKey << std::dec << "\n";
 		ini.close();
+		// Menue-Audit: Erfolg erst nach geprueftem Schreiben melden.
+		if (!ini) {
+			SKSE::log::error("[FrameGen] INI save FAILED while writing {}", iniPath);
+			return false;
+		}
 		SKSE::log::info("[FrameGen] INI saved: Provider={} DLSSGFramesToGenerate={} MFGMaxFramesOverride={} NR={} NRLayers={}",
 			s.provider, s.dlssgFramesToGenerate, s.mfgMaxFramesOverride, s.neuralRenderingEnabled ? 1 : 0,
 			a_fg.nrTuning.layers);
@@ -623,73 +628,72 @@ namespace FrameGen
 		}
 
 		ImGui::PushTextWrapPos(0.0f);
-		// Linux-Bau: Frame Generation zeigt das Menue nur, wenn eine FG-Laufzeit
-		// wirklich geladen ist (DLSS-G oder FSR3). Ohne sie waren ein Drittel der
-		// Eintraege wirkungslos, und "FG active: ON" stimmte nicht.
-		// Provider-Modus DLSS-G oder geladene FSR3-Laufzeit; ob FG dann auch wirklich
-		// erzeugt, zeigt der Status weiter unten.
+		// Linux-Bau (Menue-Audit 2026-09-27): jedes Element sagt, wann es wirkt -
+		// (live) sofort, (restart) erst nach Neustart. Ausgegraut = wirkt in der
+		// aktuellen Konfiguration nicht, mit Grund. Jede Aenderung wird gespeichert.
+		// FG-Eintraege nur, wenn DLSS-G laeuft oder die FSR3-Laufzeit geladen ist.
 		const bool showFrameGenControls = sc.dlssgMode || FidelityFX::GetSingleton()->module;
-		ImGui::TextWrapped(showFrameGenControls ? "Frame Generation + DLAA + DLSS5 Neural Rendering (live adjust)"
-		                               : "DLAA + DLSS5 Neural Rendering (live adjust)");
-		ImGui::Separator();
+		bool dirty = false;
+		auto edited = [&](bool a_changed) {
+			if (a_changed || ImGui::IsItemDeactivatedAfterEdit())
+				dirty = true;
+		};
+		ImGui::TextWrapped("(live) = takes effect immediately, (restart) = after restarting the game. "
+			"Every change is saved to the INI automatically.");
 
-		// "Enable (master)" steuert auch den D3D12-Proxy, den DLAA und NR brauchen
-		// (FrameGen.cpp: Proxy nur bei enableFrameGen) - daher immer sichtbar.
-		ImGui::Checkbox("Enable (master)", &s.enableFrameGen);
-		if (showFrameGenControls) {
-			// v0.7.7：FG 开关直接绑定运行时 fgActive——GUI 里点即生效，不再用 Home 短按
-			bool fgOn = a_fg.fgActive.load();
-			if (ImGui::Checkbox("Frame Generation (FG)", &fgOn)) {
-				a_fg.fgActive.store(fgOn);
-				SKSE::log::info("[FrameGen] Frame generation {} (GUI)", fgOn ? "ENABLED" : "DISABLED");
-			}
+		ImGui::SeparatorText("Plugin");
+		// "Enable" und "Allow below 120 Hz" steuern den Aufbau des D3D12-Proxys, den
+		// DLAA und NR brauchen (FrameGen.cpp: Proxy nur bei enableFrameGen und >=120 Hz
+		// oder forceEnable) - deshalb immer sichtbar, auch ohne Frame Generation.
+		edited(ImGui::Checkbox("Enable plugin (restart)", &s.enableFrameGen));
+		edited(ImGui::Checkbox("Allow displays below 120 Hz (restart)", &s.forceEnable));
+		edited(ImGui::Checkbox("FPS overlay (live)", &s.fpsOverlay));
+		// v0.42 / v0.52: der Pfad wird einmal bei der Swapchain-Erstellung festgelegt.
+		const char* providers[] = { "Standard (DLAA; FSR3 frame generation if its runtime is installed)",
+			"DLSS-G (NVIDIA frame generation; DLAA not available)" };
+		if (ImGui::Combo("Rendering path (restart)", &s.provider, providers, 2)) {
+			dirty = true;
+			SKSE::log::info("[FrameGen] Provider -> {} ({}) | RESTART REQUIRED (swapchain path is fixed at creation)",
+				s.provider, s.provider == 1 ? "DLSSG" : "Standard/FSR3");
 		}
-		// v0.7.24 (zurueckgeholt aus v0.48, Linux-Bau): DLSS-Upscale/DLAA-Schalter
-		ImGui::Checkbox("DLSS Upscale (DLAA rebuild)", &s.enableUpscale);
-		ImGui::Checkbox("Force Enable (<120Hz)", &s.forceEnable);
-		ImGui::Checkbox("FPS Overlay (top-right)", &s.fpsOverlay);
-		// Linux-Bau: PresentInterval live (wird bei jedem Present gelesen) und sofort gespeichert.
-		// Mit DLSS-G praesentiert der Pacer selbst (fest Present(0)); dort wirkungslos.
+		if (sc.providerAtCreate >= 0 && s.provider != sc.providerAtCreate)
+			ImGui::TextColored(ImVec4(1.0f, 0.72f, 0.2f, 1.0f),
+				"Pending restart: running %s, INI says %s.",
+				sc.providerAtCreate == 1 ? "DLSS-G" : "Standard", s.provider == 1 ? "DLSS-G" : "Standard");
+
+		// Praesentation: nur ohne DLSS-G (dort praesentiert der Pacer selbst).
 		if (!sc.dlssgMode) {
+			ImGui::SeparatorText("Presentation");
 			bool vsyncOn = s.presentInterval != 0;
-			if (ImGui::Checkbox("VSync on present (off = VRR + frame limiter)", &vsyncOn)) {
+			if (ImGui::Checkbox("VSync (live)", &vsyncOn)) {
 				s.presentInterval = vsyncOn ? 1 : 0;
-				SaveSettingsToIni(a_fg);
+				dirty = true;
 				SKSE::log::info("[FrameGen] PresentInterval -> {} (GUI)", s.presentInterval);
 			}
-			if (ImGui::Checkbox("Pipelined present (faster on Linux, +1 frame latency)", &s.pipelinedPresent)) {
-				SaveSettingsToIni(a_fg);
+			const bool pipelineReady = sc.presentWrapped[0] && sc.presentWrapped[1] && sc.d3d11ReadyFence;
+			ImGui::BeginDisabled(!pipelineReady);
+			if (ImGui::Checkbox("Pipelined present (live, +1 frame latency)", &s.pipelinedPresent)) {
+				dirty = true;
 				SKSE::log::info("[FrameGen] PipelinedPresent -> {} (GUI)", s.pipelinedPresent ? 1 : 0);
 			}
+			ImGui::EndDisabled();
+			ImGui::TextDisabled(pipelineReady
+				? "Presents the previous finished frame, so the D3D12 queue does not wait for the current one."
+				: "Unavailable: the pipeline buffers could not be created.");
 		}
 
 		// v0.25：DLSS-NR 菜单项已移除（NR 改由外部 ReShade 方案提供）
 
 		if (showFrameGenControls) {
-		ImGui::Separator();
-		// v0.42：恢复 Provider 选项（DLSSG 4x MFG）——Provider 决定 swapchain 路径，
-		// 运行时切换需重启游戏生效（重建 D3D12 proxy）。
-		const char* providers[] = { "FSR3 (2x, all GPUs)", "DLSSG (NVIDIA, 4x MFG)" };
-		// v0.52：Provider 只在 DX12SwapChain::CreateSwapChain 里被消费一次（决定 dlssgMode /
-		// BufferCount / D3D12 proxy 路径），**运行中切换不会有任何即时变化**——这是结构性的，
-		// 没有热切方案。所以要保证两点：① 改动立刻写回 INI（否则重启后读回旧值，表现就是
-		// "切了跟没切一样"）；② 明确记录日志 + 界面提示需重启，不再让用户对着一个"没反应"
-		// 的下拉框猜。
-		if (ImGui::Combo("Frame Gen Provider", &s.provider, providers, 2)) {
-			const bool saved = SaveSettingsToIni(a_fg);
-			SKSE::log::info("[FrameGen] Provider -> {} ({}) | {} | RESTART REQUIRED (swapchain path is fixed at creation)",
-				s.provider, s.provider == 1 ? "DLSSG" : "FSR3", saved ? "INI saved." : "INI SAVE FAILED.");
+		ImGui::SeparatorText("Frame generation");
+		// v0.7.7: der Schalter setzt nur den Laufzeitzustand fgActive; gespeichert wird
+		// er nie (beim Proxy-Start wird fgActive wieder gesetzt).
+		bool fgOn = a_fg.fgActive.load();
+		if (ImGui::Checkbox("Frame generation (live, this session only)", &fgOn)) {
+			a_fg.fgActive.store(fgOn);
+			SKSE::log::info("[FrameGen] Frame generation {} (GUI)", fgOn ? "ENABLED" : "DISABLED");
 		}
-		const bool providerPending = sc.providerAtCreate >= 0 && s.provider != sc.providerAtCreate;
-		if (providerPending) {
-			ImGui::TextColored(ImVec4(1.0f, 0.72f, 0.2f, 1.0f),
-				"PENDING RESTART: running %s, INI wants %s - no effect until you relaunch the game",
-				sc.providerAtCreate == 1 ? "DLSSG" : "FSR3", s.provider == 1 ? "DLSSG" : "FSR3");
-		}
-		if (s.provider == 0) {
-			ImGui::Text("FrameGen: FSR3 tech (all GPUs)");
-			ImGui::TextDisabled("Universal frame interpolation - works on NVIDIA & AMD");
-		}
+		ImGui::Text("FG active: %s (a request - see the log for generated frames)", a_fg.fgActive.load() ? "ON" : "OFF");
 
 		// v0.52：DLSSG 参数不再藏在 provider==1 后面——在 FSR3 下也能先设好（否则"切了没反应"
 		// 时根本无从判断到底改没改），改动立即持久化，不必再记得按 Save to INI。
@@ -764,7 +768,7 @@ namespace FrameGen
 			// Linux-Bau: im Original galt dieses if nur fuer die (entfernte) chinesische
 			// Zeile; der Hinweis "You are on FSR3 now" erschien daher auch mit DLSS-G.
 			if (s.provider == 0) {
-				ImGui::TextDisabled("These apply to DLSSG. You are on FSR3 now - the values are saved to the INI\nand take effect after you switch Provider and restart.");
+				ImGui::TextDisabled("These apply to DLSS-G only. You are on the Standard path - the values are saved\nand take effect after you switch the rendering path and restart.");
 			}
 		ImGui::TextDisabled("Provider change needs restart.");
 
@@ -800,20 +804,26 @@ namespace FrameGen
 		}
 		}  // if (showFrameGenControls)
 
-		ImGui::Separator();
 		// Linux-Bau (Review Runde 2): nur DLAA. Die Qualitaetsmodi 1-4 brauchen DRS,
 		// und dieser Pfad kopiert Texturen verschiedener Groesse und uebergibt den
 		// vollen statt des aktiven Ausschnitts (Spec 2, Architektur P4).
-		ImGui::Text("DLSS: DLAA (render scale 1.0). Quality/Balanced/Performance are disabled in this build.");
-		const char* presets[] = { "Auto", "J", "K", "L", "M" };
-		ImGui::Combo("DLSS Preset", &s.presetDLSS, presets, 5);
-		ImGui::SliderFloat("Sharpness", &s.sharpness, 0.0f, 1.0f, "%.2f");
+		// Sharpness entfernt: Streamline markiert das Feld als "not supported"
+		// (sl_dlss.h, SR_DEPRECATED_SHARPENING); der INI-Wert bleibt erhalten.
+		ImGui::SeparatorText("DLSS");
+		const bool dlaaPossible = a_fg.streamline.featureDLSS && !a_fg.streamline.useD3D12;
+		ImGui::BeginDisabled(!dlaaPossible);
+		edited(ImGui::Checkbox("DLAA (live)", &s.enableUpscale));
+		const char* presets[] = { "Auto (J for DLAA)", "J", "K", "L", "M" };
+		edited(ImGui::Combo("DLSS model preset (live)", &s.presetDLSS, presets, 5));
+		ImGui::EndDisabled();
+		ImGui::TextDisabled(!a_fg.streamline.featureDLSS ? "Unavailable: DLSS is not supported or not loaded."
+			: a_fg.streamline.useD3D12 ? "Unavailable on the DLSS-G path."
+			: "Mode: DLAA (render scale 1.0). Quality/Balanced/Performance are not available in this build.");
 
 		// ---- DLSS5 Neural Rendering (NGX Feature 18) ----
-		ImGui::Separator();
-		ImGui::Text("DLSS5 Neural Rendering (NGX Feature 18)");
+		ImGui::SeparatorText("DLSS5 Neural Rendering");
 		bool nrOn = s.neuralRenderingEnabled;
-		if (ImGui::Checkbox("Enable DLSS Neural Rendering", &nrOn)) {
+		if (ImGui::Checkbox("Neural rendering (live)", &nrOn)) {
 			s.neuralRenderingEnabled = nrOn;
 			// v0.42：DLSSNR 与 FG 串联（不再互斥）——DLSSNR 处理画面后 FG 在结果上插帧。
 			// 若叠加闪烁再回退互斥。开 DLSSNR 不再自动关 FG。
@@ -827,32 +837,41 @@ namespace FrameGen
 		}
 		if (s.neuralRenderingEnabled) {
 			auto& t = a_fg.nrTuning;
-			ImGui::SliderFloat("Intensity", &t.intensity, 0.0f, 2.0f, "%.2f");
-			ImGui::SliderFloat("Local Tone", &t.localToneStrength, 0.0f, 2.0f, "%.2f");
-			ImGui::SliderFloat("Local Structure", &t.localStructureStrength, 0.0f, 2.0f, "%.2f");
-			ImGui::SliderFloat("Skin Structure", &t.skinStructureStrength, 0.0f, 2.0f, "%.2f");
-			static const char* nrStyles[] = { "Style 0", "Style 1", "Style 2", "Style 3" };
+			if (s.frameGeneration && a_fg.fgActive.load() && !s.nrAllowWithFrameGen)
+				ImGui::TextColored(ImVec4(1.0f, 0.72f, 0.2f, 1.0f),
+					"Blocked: frame generation is active and NRAllowWithFrameGen=0.");
+			edited(ImGui::SliderFloat("Intensity (live)", &t.intensity, 0.0f, 2.0f, "%.2f"));
+			edited(ImGui::SliderFloat("Local tone (live)", &t.localToneStrength, 0.0f, 2.0f, "%.2f"));
+			edited(ImGui::SliderFloat("Local structure (live)", &t.localStructureStrength, 0.0f, 2.0f, "%.2f"));
+			edited(ImGui::SliderFloat("Skin structure (live)", &t.skinStructureStrength, 0.0f, 2.0f, "%.2f"));
+			// Namen fuer 0-2 aus dem dlssnr-linux-Addon (gleiches Modell); 3 ohne bekannten Namen.
+			static const char* nrStyles[] = { "0 - Default", "1 - Natural", "2 - Cinematic", "3" };
 			int style = static_cast<int>(t.style);
-			if (ImGui::Combo("Style", &style, nrStyles, IM_ARRAYSIZE(nrStyles)))
+			if (ImGui::Combo("Style (live)", &style, nrStyles, IM_ARRAYSIZE(nrStyles))) {
 				t.style = static_cast<std::uint32_t>(style);
-			ImGui::Checkbox("Automatic Mask", &t.useAutoMask);
-			ImGui::Checkbox("UI Correction", &t.uiCorrection);
-			// v0.44：DLSSNR 输入分辨率缩放（性能优化）。低 = 快但细节少。
-			if (ImGui::SliderFloat("DLSSNR Render Scale", &t.renderScale, 0.25f, 1.0f, "%.2f"))
+				dirty = true;
+			}
+			edited(ImGui::Checkbox("Automatic mask (live)", &t.useAutoMask));
+			edited(ImGui::Checkbox("UI correction (live)", &t.uiCorrection));
+			// v0.44 / v1.38: verkleinert nur die Guides (Tiefe/Bewegung), Farbe und Ausgabe
+			// bleiben in voller Aufloesung (Renderer.cpp). Kein Leistungsversprechen: gemessen
+			// 2026-09-27 ohne messbaren Gewinn.
+			if (ImGui::SliderFloat("Guide scale (live, resets history)", &t.renderScale, 0.25f, 1.0f, "%.2f"))
 				NeuralRendering::Renderer::Instance().ResetHistory();
-			ImGui::TextDisabled("Lower = faster (fewer FP8 ops) but less detail. 0.75 = 1080p in.");
+			edited(false);
+			ImGui::TextDisabled("Scales the depth/motion guides only; colour and output stay at full resolution.");
 			// v1.45：多层神经渲染 —— 同一帧内把神经渲染串联 N 遍。每层是一个独立的
 			// NGX Feature 18 实例（各持有自己的时域历史），所以成本与显存都按 N 倍计。
 			// 改层数时顺手复位历史：新层首帧本来就会带 Reset=1，复位让所有层同步重新起算。
 			int nrLayers = static_cast<int>(t.layers);
-			if (ImGui::SliderInt("DLSS5 Layers", &nrLayers, 1, static_cast<int>(NeuralRendering::kMaxNRLayers))) {
+			if (ImGui::SliderInt("Passes (live, resets history)", &nrLayers, 1, static_cast<int>(NeuralRendering::kMaxNRLayers))) {
 				t.layers = static_cast<std::uint32_t>(nrLayers);
 				NeuralRendering::Renderer::Instance().ResetHistory();
 				SaveSettingsToIni(a_fg);
 				SKSE::log::info("[FrameGen] DLSSNR layers -> {} (GUI) | each layer is one more "
 					"Feature 18 evaluate, cost scales with the count", t.layers);
 			}
-			ImGui::TextDisabled("Stacked neural passes per real frame. 1 = off. Not free: N x evaluate cost.");
+			ImGui::TextDisabled("Neural passes per frame. 1 = a single pass; each extra pass adds a full evaluation.");
 			ImGui::TextDisabled("Status: %s | frames: %llu",
 				NeuralRendering::Renderer::Instance().StatusText(),
 				static_cast<unsigned long long>(NeuralRendering::Renderer::Instance().SuccessfulFrames()));
@@ -869,9 +888,9 @@ namespace FrameGen
 		// d3d12Fence，等于把渲染线程钉在 GPU 后面（v1.03b..v1.43 行为，base 36.08）。
 		// 关掉后若游戏卡死，勾回来即可（无需重编译）——卡死只会发生在 D3D11 队列
 		// 等一个永不 signal 的栅栏时（2026-09-18 18:23 那次）。
-		ImGui::Separator();
+		ImGui::SeparatorText("Advanced");
 		bool busyWait = s.fenceWaitBusy;
-		if (ImGui::Checkbox("Busy-wait fence in Present (CPU polls the GPU)", &busyWait)) {
+		if (ImGui::Checkbox("CPU fence polling (live)", &busyWait)) {
 			s.fenceWaitBusy = busyWait;
 			const bool savedWait = SaveSettingsToIni(a_fg);
 			SKSE::log::info("[FrameGen] FenceWaitBusy -> {} ({}) | {} | live, no restart needed",
@@ -883,17 +902,15 @@ namespace FrameGen
 			? "ON: CPU blocks until the GPU finishes the frame - no CPU/GPU overlap."
 			: "OFF: wait queued on the D3D11 timeline - CPU builds frame N+1 during frame N.");
 
-		ImGui::Separator();
-		if (showFrameGenControls)
-			ImGui::Text("FG active: %s", a_fg.fgActive.load() ? "ON" : "OFF");
+		ImGui::SeparatorText("Status");
 		ImGui::Text("DLSS: %s  DLSSG: %s",
 			a_fg.streamline.featureDLSS ? "OK" : "-",
 			a_fg.streamline.featureDLSSG ? "OK" : "-");
 		ImGui::Text("Refresh: %.0f Hz  |  %dx%d",
 			a_fg.refreshRate, (int)a_fg.screenWidth, (int)a_fg.screenHeight);
-		ImGui::Text("Keys: Hold Home = Menu | FG switch in GUI");
+		ImGui::Text("Keys: hold Home = menu");
 
-		if (ImGui::Button("Save to INI")) {
+		if (ImGui::Button("Save settings to INI")) {
 			// v0.52：改走统一写回函数（与自动保存同一份键表，不再漏键、不再静默失败）。
 			const bool saved = SaveSettingsToIni(a_fg);
 			if (saved)
@@ -904,6 +921,10 @@ namespace FrameGen
 					"Save FAILED - see log");
 		}
 
+		// Jede Aenderung oben landet hier in der INI (Menue-Audit: vieles wirkte live,
+		// ging aber beim Neustart verloren). Regler speichern beim Loslassen.
+		if (dirty && !SaveSettingsToIni(a_fg))
+			SKSE::log::error("[ImguiMenu] automatic INI save failed");
 		ImGui::PopTextWrapPos();
 		ImGui::End();
 	}
