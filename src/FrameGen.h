@@ -120,6 +120,9 @@ namespace FrameGen
 		// DX12SwapChain's "fence before" comment still says the design relies on
 		// that ordering. 1 = restore it (default), 0 = the v0.75 behaviour.
 	bool interopFenceWait = true;   // INI InteropFenceWait
+	// Linux-Bau: D3D12 praesentiert das vorige, fertige Bild (siehe DX12SwapChain,
+	// "PipelinedPresent"). Ordnung bleibt, Wartezeit entfaellt, +1 Bild Latenz.
+	bool pipelinedPresent = false;  // INI PipelinedPresent
 	// v1.44 -- FENCE WAIT MODE. This is the one knob that separates this build
 	// from the Sep 11 build at the end of Present(), and it is worth a setting
 	// rather than a constant because the two behaviours differ by a whole

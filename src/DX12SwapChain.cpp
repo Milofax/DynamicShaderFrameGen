@@ -289,6 +289,14 @@ namespace FrameGen
 		DX::ThrowIfFailed(d3d11Device->OpenSharedFence(sharedFenceHandle, IID_PPV_ARGS(&d3d11Fence)));
 		CloseHandle(sharedFenceHandle);
 		fenceValue = 1;
+		// Linux-Bau (PipelinedPresent): zweiter geteilter Fence, nur von D3D11 signalisiert.
+		{
+			HANDLE readyHandle = nullptr;
+			DX::ThrowIfFailed(d3d12Device->CreateFence(0, D3D12_FENCE_FLAG_SHARED, IID_PPV_ARGS(&d3d12ReadyFence)));
+			DX::ThrowIfFailed(d3d12Device->CreateSharedHandle(d3d12ReadyFence.get(), nullptr, GENERIC_ALL, nullptr, &readyHandle));
+			DX::ThrowIfFailed(d3d11Device->OpenSharedFence(readyHandle, IID_PPV_ARGS(&d3d11ReadyFence)));
+			CloseHandle(readyHandle);
+		}
 
 		// v0.5.10（CS 同款，manual hooking 必需）：把 D3D12 swapchain upgrade 为 SL 代理
 		// 接口——SL 由此进入呈现路径（每帧调 common 插件 presentCommon），DLSSG 插件才会
@@ -354,6 +362,9 @@ namespace FrameGen
 		// NGX 要求 Color 与 Output 为不同资源（读写分离）；NR 结果写这里，
 		// fence 后拷贝到 backbuffer 呈现（NR 开启时）。
 		nrOutWrapped = new WrappedResource(colorOutDesc, d3d11Device.get(), d3d12Device.get());
+		// Linux-Bau (PipelinedPresent): zwei Praesentationspuffer im Format von colorOut.
+		presentWrapped[0] = new WrappedResource(colorOutDesc, d3d11Device.get(), d3d12Device.get());
+		presentWrapped[1] = new WrappedResource(colorOutDesc, d3d11Device.get(), d3d12Device.get());
 
 		// v0.3：DLSSG 模式 → 深度/运动矢量共享纹理（每帧从引擎目标拷贝）
 		// v0.5.7（CS 官方方案）：引擎深度 D32_FLOAT 不在 DXGI NT 共享白名单 →
@@ -1978,7 +1989,33 @@ namespace FrameGen
 		// on it is reverted by editing one INI line. What the withdrawal costs
 		// is written up in FrameGen.h next to InteropFenceWait.
 		const bool kD3D12WaitsOnD3D11 = Get().settings.interopFenceWait;
-		if (kD3D12WaitsOnD3D11) {
+		// Linux-Bau (PipelinedPresent, nur ohne DLSS-G): unter Proton wartet
+		// vkd3d-proton bei Wait() auf einen geteilten Fence auf der CPU, bis DXVK das
+		// ganze Bild fertig hat - erst dann wird die Kopie abgeschickt, und D3D11
+		// wartet am Bildende wieder darauf. Gemessen 43,5 FPS bei 60 % GPU; ohne die
+		// Sperre 60,3 FPS bei 86 %, aber ohne Ordnung. Hier bleibt die Ordnung:
+		// D3D11 kopiert das fertige Bild n in presentWrapped[n%2] und signalisiert
+		// ReadyFence=n; D3D12 wartet nur auf n-1 (laengst fertig) und praesentiert
+		// jenes. Das kostet ein Bild Latenz und eine Kopie auf der GPU.
+		// Die D3D11-Wartestelle am Bildende (F >= n) bleibt: sie schuetzt den Puffer,
+		// den Bild n+1 ueberschreibt (D3D12 liest in Bild n presentWrapped[(n-1)%2]).
+		WrappedResource* pipelinedSource = nullptr;
+		const bool pipelined = !dlssgMode && Get().settings.pipelinedPresent &&
+			presentWrapped[0] && presentWrapped[1] && d3d11ReadyFence && d3d12ReadyFence;
+		if (pipelined) {
+			m_stage = "d3d11 pipelined copy";
+			WrappedResource* src = colorOutWrapped ? colorOutWrapped : swapChainBufferWrapped;
+			d3d11Context->CopyResource(presentWrapped[fenceValue % 2]->resource11, src->resource11);
+			DX::ThrowIfFailed(d3d11Context->Signal(d3d11ReadyFence.get(), fenceValue));
+			// Erstes Bild (oder nach Unterbrechung, z.B. Fokus-Umweg): es gibt kein
+			// fertiges Vorbild, also dieses eine Mal das laufende Bild abwarten.
+			const bool havePrevious = pipelinedLastValue + 1 == fenceValue;
+			const UINT64 waitFor = havePrevious ? fenceValue - 1 : fenceValue;
+			m_stage = "d3d12 queue Wait(ready)";
+			DX::ThrowIfFailed(commandQueue->Wait(d3d12ReadyFence.get(), waitFor));
+			pipelinedSource = presentWrapped[waitFor % 2];
+			pipelinedLastValue = fenceValue;
+		} else if (kD3D12WaitsOnD3D11) {
 			m_stage = "d3d11 Signal(fence)";
 			DX::ThrowIfFailed(d3d11Context->Signal(d3d11Fence.get(), fenceValue));
 			m_stage = "d3d12 queue Wait";
@@ -2294,8 +2331,9 @@ namespace FrameGen
 		// v0.7.17：拷贝源 = colorOut（DLSS 超分结果 4K；失败时 = 引擎画面兜底）
 		// D3D11 共享纹理 → D3D12 真 swapchain buffer
 		{
-			auto fakeSwapChain = (useNr && nrOutWrapped ? nrOutWrapped :
-				(colorOutWrapped ? colorOutWrapped : swapChainBufferWrapped))->resource.get();
+			auto fakeSwapChain = (pipelinedSource ? pipelinedSource :
+				(useNr && nrOutWrapped ? nrOutWrapped :
+				(colorOutWrapped ? colorOutWrapped : swapChainBufferWrapped)))->resource.get();
 			auto realSwapChain = swapChainBuffers[frameIndex].get();
 			{
 				std::vector<D3D12_RESOURCE_BARRIER> barriers;

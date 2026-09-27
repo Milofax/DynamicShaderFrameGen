@@ -230,6 +230,12 @@ namespace FrameGen
 			// v1.21: switchable so one rebuild covers both behaviours of the
 			// interop fence, and so a run that wedges on it is reverted by editing
 			// one INI line instead of rebuilding.
+			else if (key == "PipelinedPresent") {
+				settings.pipelinedPresent = readBool(line, false);
+				SKSE::log::info("[FrameGen] PipelinedPresent={} ({})", settings.pipelinedPresent ? 1 : 0,
+					settings.pipelinedPresent ? "D3D12 presents the previous finished frame, +1 frame latency"
+					                          : "D3D12 waits for the current frame (author behaviour)");
+			}
 			else if (key == "InteropFenceWait")
 				settings.interopFenceWait = readBool(line, true);
 			// v1.44: which timeline the end-of-frame fence wait sits on. Logged at

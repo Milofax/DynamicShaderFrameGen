@@ -146,6 +146,14 @@ namespace FrameGen
 
 		winrt::com_ptr<ID3D11Fence> d3d11Fence;
 		winrt::com_ptr<ID3D12Fence> d3d12Fence;
+		// Linux-Bau (PipelinedPresent): eigener Fence fuer "D3D11 hat Bild n fertig"
+		// und zwei Praesentationspuffer. D3D12 praesentiert das vorige Bild und wartet
+		// deshalb nie auf das laufende; der bestehende Fence (d3d11Fence/d3d12Fence)
+		// bleibt "D3D12 hat Bild n verarbeitet".
+		winrt::com_ptr<ID3D11Fence> d3d11ReadyFence;
+		winrt::com_ptr<ID3D12Fence> d3d12ReadyFence;
+		WrappedResource* presentWrapped[2] = { nullptr, nullptr };
+		UINT64 pipelinedLastValue = 0;   // fenceValue des letzten Bildes, das in presentWrapped kopiert wurde
 
 		// v0.33：DLSSG 三缓冲（SL pacer 余量），FSR3 双缓冲
 		winrt::com_ptr<ID3D12Resource> swapChainBuffers[3];

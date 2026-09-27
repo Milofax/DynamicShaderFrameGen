@@ -415,6 +415,7 @@ namespace FrameGen
 			<< "MenuDrawHook=" << (s.menuDrawHook ? 1 : 0) << "\n"
 			<< "PollInputHook=" << (s.pollInputHook ? 1 : 0) << "\n"
 			<< "InteropFenceWait=" << (s.interopFenceWait ? 1 : 0) << "\n"
+			<< "PipelinedPresent=" << (s.pipelinedPresent ? 1 : 0) << "\n"
 			<< "FenceWaitBusy=" << (s.fenceWaitBusy ? 1 : 0) << "\n"
 			<< "PresentInterval=" << s.presentInterval << "\n"
 			<< "MenuGuardFader=" << (s.menuGuardFader ? 1 : 0) << "\n"
@@ -655,6 +656,10 @@ namespace FrameGen
 				s.presentInterval = vsyncOn ? 1 : 0;
 				SaveSettingsToIni(a_fg);
 				SKSE::log::info("[FrameGen] PresentInterval -> {} (GUI)", s.presentInterval);
+			}
+			if (ImGui::Checkbox("Pipelined present (faster on Linux, +1 frame latency)", &s.pipelinedPresent)) {
+				SaveSettingsToIni(a_fg);
+				SKSE::log::info("[FrameGen] PipelinedPresent -> {} (GUI)", s.pipelinedPresent ? 1 : 0);
 			}
 		}
 
